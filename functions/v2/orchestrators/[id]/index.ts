@@ -17,6 +17,8 @@
  * /v2/revocations and refuses locally. RRF enforces nothing.
  */
 
+import { timingSafeEqual } from "../../_lib/compliance-auth.js";
+
 export interface Env {
   RRF_KV: KVNamespace;
   RRF_ADMIN_TOKEN?: string;
@@ -31,7 +33,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
   }
 
   const authHeader = request.headers.get("Authorization") ?? "";
-  if (!env.RRF_ADMIN_TOKEN || authHeader !== `Bearer ${env.RRF_ADMIN_TOKEN}`) {
+  if (!env.RRF_ADMIN_TOKEN || !timingSafeEqual(authHeader, `Bearer ${env.RRF_ADMIN_TOKEN}`)) {
     return json({ error: "unauthorized" }, 401);
   }
 

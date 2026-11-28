@@ -158,6 +158,25 @@ export async function verifyM2mTrustedJwt(
     return { ok: false, status: 401, error: "Token expired" };
   }
 
+  // 6b. Check RRF revocation list (revoked orchestrators / JTIs).
+  const revRaw = await env.RRF_KV.get("revocations", "text");
+  if (revRaw) {
+    let revList: { revoked_orchestrators?: unknown; revoked_jtis?: unknown };
+    try {
+      revList = JSON.parse(revRaw) as { revoked_orchestrators?: unknown; revoked_jtis?: unknown };
+    } catch {
+      return { ok: false, status: 500, error: "Revocation list corrupt" };
+    }
+    const sub = payload["sub"];
+    if (typeof sub === "string" && Array.isArray(revList.revoked_orchestrators) && revList.revoked_orchestrators.includes(sub)) {
+      return { ok: false, status: 401, error: "Orchestrator has been revoked" };
+    }
+    const jti = payload["jti"];
+    if (typeof jti === "string" && Array.isArray(revList.revoked_jtis) && revList.revoked_jtis.includes(jti)) {
+      return { ok: false, status: 401, error: "Token has been revoked" };
+    }
+  }
+
   // 7. rcan_scopes must include "fleet.trusted"
   const scopes = payload["rcan_scopes"];
   if (!Array.isArray(scopes) || !scopes.includes("fleet.trusted")) {

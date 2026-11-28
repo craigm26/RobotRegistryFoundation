@@ -26,9 +26,13 @@ function makeEnvWithRecord() {
   };
 }
 
-async function makeSignedVersionPost(version: string): Promise<Request> {
-  const body = await signBodyWithFixtureKp({ version });
-  return new Request("https://x/v2/packages/RPN-000000000001/versions", {
+async function makeSignedVersionPost(
+  version: string,
+  rpn = "RPN-000000000001",
+  action = "version",
+): Promise<Request> {
+  const body = await signBodyWithFixtureKp({ rpn, action, version });
+  return new Request(`https://x/v2/packages/${rpn}/versions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -77,6 +81,13 @@ describe("POST /v2/packages/[rpn]/versions", () => {
     rec.status = "revoked";
     env.__store["package:RPN-000000000001"] = JSON.stringify(rec);
     const req = await makeSignedVersionPost("1.1.0");
+    const res = await onRequestPost({ request: req, env, params: { rpn: "RPN-000000000001" } } as any);
+    expect(res.status).toBe(400);
+  });
+
+  it("400 on cross-RPN replay (signed rpn != URL rpn)", async () => {
+    const env = makeEnvWithRecord();
+    const req = await makeSignedVersionPost("1.2.0", "RPN-000000000002");
     const res = await onRequestPost({ request: req, env, params: { rpn: "RPN-000000000001" } } as any);
     expect(res.status).toBe(400);
   });

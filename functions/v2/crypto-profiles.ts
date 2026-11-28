@@ -7,8 +7,8 @@
  */
 
 const CRYPTO_PROFILES = [
-  { name: "ed25519", alg: "Ed25519", status: "current", since_version: "3.0.0" },
-  { name: "ml-dsa-65-hybrid", alg: "ML-DSA-65 + Ed25519 (hybrid)", status: "future", since_version: "4.0.0" },
+  { name: "pqc-hybrid-v1", alg: "ML-DSA-65 + Ed25519 (hybrid)", status: "current", since_version: "3.0.0" },
+  { name: "ed25519", alg: "Ed25519", status: "legacy", since_version: "3.0.0" },
 ];
 
 export const onRequest: PagesFunction = async ({ request }) => {

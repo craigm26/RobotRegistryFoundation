@@ -108,4 +108,34 @@ describe("verifyRunBundleHybrid", () => {
       expect(result.status).toBe(400);
     }
   });
+
+  it("revoked RAN: returns ok=false with status 403", async () => {
+    const env = makeEnv();
+    env.__store["authority:RAN-000000000019"] = makeRanRecord({ status: "revoked" });
+
+    const result = await verifyRunBundleHybrid(env, stripTestMetadata(fxFull));
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.status).toBe(403);
+      expect(result.error).toMatch(/revoked/i);
+    }
+  });
+
+  it("rotated prior key (RRF#98): returns ok=false with status 410 Gone", async () => {
+    const env = makeEnv();
+    const meta = fxFull._test_metadata as { gateway_ran_pubkey_b64: string };
+    env.__store["authority:RAN-000000000019"] = makeRanRecord({
+      pq_signing_pub: "NEW-ACTIVE-KEY-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      pq_signing_pub_prior: [meta.gateway_ran_pubkey_b64],
+    });
+
+    const result = await verifyRunBundleHybrid(env, stripTestMetadata(fxFull));
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.status).toBe(410);
+      expect(result.error).toMatch(/rotated/i);
+    }
+  });
 });

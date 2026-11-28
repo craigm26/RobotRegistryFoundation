@@ -1,11 +1,10 @@
 /**
- * POST /v2/packages/[rpn]/transfer — owner-only key rotation.
+ * POST /v2/packages/[rpn]/transfer — co-signed owner key rotation.
  *
- * The CURRENT owner key signs the body. New publisher key replaces the
- * record's publisher block. Future writes (versions, revoke, transfer)
- * verify against the new key.
- *
- * Body: RCAN-signed { new_pq_signing_pub, new_pq_kid, new_ed25519_pub, sig }
+ * Requires co-signature by BOTH the current publisher key (`by_old_key`) and
+ * the incoming publisher key (`by_new_key`), proving consent from the old owner
+ * and possession of the new keypair. Both envelopes must bind `rpn`,
+ * `action: "transfer"`, `new_pq_signing_pub`, `new_pq_kid`, and `new_ed25519_pub`.
  */
 
 import { isValidId } from "../../_lib/id.js";
@@ -14,11 +13,24 @@ import { verifyBody } from "rcan-ts";
 
 export interface Env { RRF_KV: KVNamespace }
 
+const CO_SIGNED_FIELDS = [
+  "rpn",
+  "action",
+  "new_pq_signing_pub",
+  "new_pq_kid",
+  "new_ed25519_pub",
+] as const;
+
 function err(message: string, status: number): Response {
   return new Response(JSON.stringify({ error: message }), {
     status,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+function hasSig(obj: Record<string, unknown>): boolean {
+  const sig = obj.sig as Record<string, unknown> | undefined;
+  return Boolean(sig?.ml_dsa && sig?.ed25519 && sig?.ed25519_pub);
 }
 
 export const onRequestPost: PagesFunction<Env, "rpn"> = async ({ request, env, params }) => {
@@ -35,32 +47,54 @@ export const onRequestPost: PagesFunction<Env, "rpn"> = async ({ request, env, p
   try { body = (await request.json()) as Record<string, unknown>; }
   catch { return err("Invalid JSON body", 400); }
 
-  // Signature presence check
-  const sig = body.sig as Record<string, unknown> | undefined;
-  if (!sig?.ml_dsa || !sig?.ed25519 || !sig?.ed25519_pub) {
-    return err("Unsigned request not permitted", 400);
+  const byOld = body.by_old_key as Record<string, unknown> | undefined;
+  const byNew = body.by_new_key as Record<string, unknown> | undefined;
+  if (!byOld || typeof byOld !== "object" || !byNew || typeof byNew !== "object") {
+    return err("Co-signed transfer requires by_old_key and by_new_key envelopes", 400);
+  }
+  if (!hasSig(byOld) || !hasSig(byNew)) {
+    return err("Unsigned transfer envelope not permitted", 400);
   }
 
-  const requiredFields = ["new_pq_signing_pub", "new_pq_kid", "new_ed25519_pub"] as const;
-  for (const k of requiredFields) {
-    if (!body[k]) return err(`Required: ${k}`, 400);
+  for (const k of CO_SIGNED_FIELDS) {
+    if (typeof byOld[k] !== "string" || !byOld[k] || byOld[k] !== byNew[k]) {
+      return err(`by_old_key and by_new_key must agree on required field: ${k}`, 400);
+    }
+  }
+  if (byOld.rpn !== rpn || byOld.action !== "transfer") {
+    return err("Signed envelopes must bind rpn matching URL and action:'transfer'", 400);
   }
 
-  // Verify against the CURRENT stored publisher key.
-  // Body is passed as-is so canonicalisation matches what was signed.
-  // Security: pqPub comes from the stored record, not the request body.
-  const pqPub = Uint8Array.from(atob(record.publisher.pq_signing_pub), c => c.charCodeAt(0));
-  let verified = false;
+  const oldSig = byOld.sig as Record<string, unknown>;
+  const newSig = byNew.sig as Record<string, unknown>;
+  if (oldSig.ed25519_pub !== record.publisher.ed25519_pub) {
+    return err("by_old_key.sig.ed25519_pub does not match registered publisher key", 400);
+  }
+  if (newSig.ed25519_pub !== byNew.new_ed25519_pub) {
+    return err("by_new_key.sig.ed25519_pub must match new_ed25519_pub", 400);
+  }
+
+  // Verify by_old_key against the CURRENT stored publisher key.
+  let oldVerified = false;
   try {
-    verified = await verifyBody(body, pqPub);
-  } catch { /* verified stays false */ }
-  if (!verified) return err("Signature verification failed", 400);
+    const oldPqPub = Uint8Array.from(atob(record.publisher.pq_signing_pub), c => c.charCodeAt(0));
+    oldVerified = await verifyBody(byOld, oldPqPub);
+  } catch { /* oldVerified stays false */ }
+  if (!oldVerified) return err("Old key signature verification failed", 400);
+
+  // Verify by_new_key against the incoming new_pq_signing_pub (proof of possession).
+  let newVerified = false;
+  try {
+    const newPqPub = Uint8Array.from(atob(byNew.new_pq_signing_pub as string), c => c.charCodeAt(0));
+    newVerified = await verifyBody(byNew, newPqPub);
+  } catch { /* newVerified stays false */ }
+  if (!newVerified) return err("New key signature verification failed", 400);
 
   // Rotate the publisher block to the new key.
   record.publisher = {
-    pq_signing_pub: body.new_pq_signing_pub as string,
-    pq_kid: body.new_pq_kid as string,
-    ed25519_pub: body.new_ed25519_pub as string,
+    pq_signing_pub: byNew.new_pq_signing_pub as string,
+    pq_kid: byNew.new_pq_kid as string,
+    ed25519_pub: byNew.new_ed25519_pub as string,
   };
   await env.RRF_KV.put(`package:${rpn}`, JSON.stringify(record));
 

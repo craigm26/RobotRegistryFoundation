@@ -137,6 +137,15 @@ describe("compliance intake end-to-end smoke", () => {
     {
       const { onRequest: euHandler } = await import("../functions/v2/models/[rmn]/eu-register.js");
       const RMN = "RMN-000000000007";
+      await env.RRF_KV.put(`model:${RMN}`, JSON.stringify({
+        rmn: RMN,
+        name: "smoke-model",
+        version: "1.0",
+        model_family: "vla",
+        pq_signing_pub: btoa(String.fromCharCode(...kp.mlDsa.publicKey)),
+        pq_kid: "testkid1",
+        registered_at: "2026-04-24T00:00:00Z",
+      }));
       const doc = buildEuRegisterEntry({
         rmn: RMN,
         fria_ref: "bob-fria-v1.json",

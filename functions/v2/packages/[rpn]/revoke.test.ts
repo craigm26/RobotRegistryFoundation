@@ -26,9 +26,13 @@ function makeEnv() {
   };
 }
 
-async function signedRevokePost(reason: string): Promise<Request> {
-  const body = await signBodyWithFixtureKp({ reason });
-  return new Request("https://x/v2/packages/RPN-000000000001/revoke", {
+async function signedRevokePost(
+  reason: string,
+  rpn = "RPN-000000000001",
+  action = "revoke",
+): Promise<Request> {
+  const body = await signBodyWithFixtureKp({ rpn, action, reason });
+  return new Request(`https://x/v2/packages/${rpn}/revoke`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -74,5 +78,13 @@ describe("POST /v2/packages/[rpn]/revoke", () => {
     const req = await signedRevokePost("again");
     const res = await onRequestPost({ request: req, env, params: { rpn: "RPN-000000000001" } } as any);
     expect(res.status).toBe(400);
+  });
+
+  it("400 on cross-RPN replay (signed rpn != URL rpn)", async () => {
+    const env = makeEnv();
+    const req = await signedRevokePost("replayed", "RPN-000000000002");
+    const res = await onRequestPost({ request: req, env, params: { rpn: "RPN-000000000001" } } as any);
+    expect(res.status).toBe(400);
+    expect(JSON.parse(env.__store["package:RPN-000000000001"]).status).toBe("active");
   });
 });

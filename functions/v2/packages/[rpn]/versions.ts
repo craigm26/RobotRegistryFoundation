@@ -41,6 +41,12 @@ export const onRequestPost: PagesFunction<Env, "rpn"> = async ({ request, env, p
   }
 
   if (!body.version) return err("Required: version", 400);
+  if (body.rpn !== rpn || body.action !== "version") {
+    return err("Signed body must bind rpn matching URL and action:'version'", 400);
+  }
+  if (sig.ed25519_pub !== record.publisher.ed25519_pub) {
+    return err("sig.ed25519_pub does not match registered publisher key", 400);
+  }
 
   // Verify against the stored publisher key (NOT any key in the body).
   // Pass the body as-is so canonicalisation sees exactly what was signed.

@@ -51,6 +51,15 @@ const STUB_PATCH_BODY = {
 };
 
 describe("PATCH /v2/robots/[rrn]", () => {
+  it("returns 400 for invalid RRN format on PATCH", async () => {
+    const env = makeEnv();
+    const res = await onRequestPatch({
+      request: makePatchRequest(STUB_PATCH_BODY),
+      env, params: { rrn: "not-an-rrn" },
+    } as any);
+    expect(res.status).toBe(400);
+  });
+
   it("rejects missing bearer token (401)", async () => {
     const env = makeEnv();
     const req = new Request(`https://x/v2/robots/${RRN}`, {
@@ -226,6 +235,17 @@ describe("DELETE /v2/robots/[rrn]", () => {
     expect(res.status).toBe(204);
     expect(env.__store[`robot:${RRN}`]).toBeUndefined();
     expect(env.RRF_KV.delete).toHaveBeenCalledWith(`robot:${RRN}`);
+  });
+
+  it("rejects DELETE on a revoked robot (403) and keeps record intact", async () => {
+    const env = makeEnv();
+    env.__store[`revocation:${RRN}`] = JSON.stringify({ revoked_at: "2026-04-24T00:00:00Z", reason: "test" });
+    const res = await onRequestDelete({
+      request: makeDeleteRequest(API_KEY),
+      env, params: { rrn: RRN },
+    } as any);
+    expect(res.status).toBe(403);
+    expect(env.__store[`robot:${RRN}`]).toBeDefined();
   });
 
   it("second delete returns 404 (not idempotent silent-success)", async () => {

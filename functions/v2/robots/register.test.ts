@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { onRequestPost } from "./register.js";
+import { onRequestGet, onRequestPost } from "./register.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const fx = JSON.parse(
@@ -111,5 +111,38 @@ describe("POST /v2/robots/register — RCAN Appendix C assurance fields", () => 
     const res = await onRequestPost({ request: makePost({ ...fx.http_body, assurance_level: "A1" }), env: makeEnv() } as any);
     expect(res.status).toBe(400);
     expect(((await res.json()) as any).error).toMatch(/Signature verification failed/);
+  });
+});
+
+describe("GET /v2/robots/register — api_key redaction", () => {
+  it("strips api_key from every robot record in the list response", async () => {
+    const store: Record<string, string> = {
+      "robot:RRN-000000000001": JSON.stringify({
+        rrn: "RRN-000000000001",
+        name: "bob",
+        api_key: "super-secret-api-key-1",
+      }),
+      "robot:RRN-000000000002": JSON.stringify({
+        rrn: "RRN-000000000002",
+        name: "rover",
+        api_key: "super-secret-api-key-2",
+      }),
+    };
+    const env = {
+      RRF_KV: {
+        list: vi.fn(async () => ({
+          keys: Object.keys(store).map((name) => ({ name })),
+        })),
+        get: vi.fn(async (k: string) => store[k] ?? null),
+      },
+    };
+    const res = await onRequestGet({ env } as any);
+    expect(res.status).toBe(200);
+    const body = await res.json() as { robots: Array<Record<string, unknown>>; total: number };
+    expect(body.total).toBe(2);
+    for (const robot of body.robots) {
+      expect(robot.api_key).toBeUndefined();
+    }
+    expect(JSON.stringify(body)).not.toContain("super-secret-api-key");
   });
 });

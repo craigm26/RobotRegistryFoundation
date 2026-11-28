@@ -51,6 +51,9 @@ export const onRequest: PagesFunction<Env> = async (context) => {
   if (!rrn || typeof grant !== "boolean") {
     return json({ error: "Missing required fields: rrn (string), grant (boolean)" }, 400);
   }
+  if (body["orchestrator_id"] !== id) {
+    return json({ error: "Signed body must bind orchestrator_id matching URL :id" }, 400);
+  }
 
   // Verify against the key registered for the RRN named in the SIGNED body —
   // never a key supplied in the submission, never a client-supplied header.

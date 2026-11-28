@@ -88,7 +88,7 @@ export async function verifyBundleHybrid(
     return {
       ok: false,
       status: 403,
-      error: "kid not registered or signed_at outside validity window",
+      error: "kid not registered, authority revoked, or signed_at outside validity window",
     };
   }
 

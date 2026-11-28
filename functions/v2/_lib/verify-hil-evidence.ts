@@ -89,7 +89,11 @@ export async function verifyHilEvidence(
   if (typeof ranAt !== "number" || !Number.isFinite(ranAt)) {
     return { ok: false, status: 400, error: "ran_at missing or not a finite number" };
   }
-  const ranAtIso = new Date(ranAt * 1000).toISOString();
+  const ranDate = new Date(ranAt * 1000);
+  if (Number.isNaN(ranDate.getTime())) {
+    return { ok: false, status: 400, error: "ran_at out of valid timestamp range" };
+  }
+  const ranAtIso = ranDate.toISOString();
 
   const rig = await resolveRigKid(env, rigKid, ranAtIso);
   if (!rig) {
@@ -108,11 +112,21 @@ export async function verifyHilEvidence(
   delete core["witness_signature"];
   const msg = canonicalJson(core);
 
-  const rigOk = await verifyEd25519(rig.signing_pub, msg, rigSigB64);
+  let rigOk = false;
+  try {
+    rigOk = await verifyEd25519(rig.signing_pub, msg, rigSigB64);
+  } catch {
+    return { ok: false, status: 400, error: `malformed rig signature for kid ${rigKid}` };
+  }
   if (!rigOk) {
     return { ok: false, status: 401, error: `rig signature did not verify against registered pub for kid ${rigKid}` };
   }
-  const witnessOk = await verifyEd25519(witness.signing_pub, msg, witnessSigB64);
+  let witnessOk = false;
+  try {
+    witnessOk = await verifyEd25519(witness.signing_pub, msg, witnessSigB64);
+  } catch {
+    return { ok: false, status: 400, error: `malformed witness signature for kid ${witnessKid}` };
+  }
   if (!witnessOk) {
     return { ok: false, status: 401, error: `witness signature did not verify against registered pub for kid ${witnessKid}` };
   }

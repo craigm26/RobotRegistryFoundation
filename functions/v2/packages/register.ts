@@ -52,6 +52,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (!sig?.ml_dsa || !sig?.ed25519 || !sig?.ed25519_pub) {
     return err("Unsigned registration not permitted (RCAN 3.0 §2.2)", 400);
   }
+  if (sig.ed25519_pub !== body.ed25519_pub) {
+    return err("sig.ed25519_pub must match ed25519_pub field", 400);
+  }
 
   // Signature verification: all fields except `sig` are signed
   const { sig: _omit, ...signedFields } = body;

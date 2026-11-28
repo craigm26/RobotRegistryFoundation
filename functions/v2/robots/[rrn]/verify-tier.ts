@@ -74,6 +74,20 @@ export const onRequestPost: PagesFunction<Env> = async (ctx) => {
     if (typeof body?.ruri !== "string" || !body?.attestation || typeof body.attestation !== "object") {
       return err("manufacturer_verified requires ruri + attestation", 400);
     }
+    let ruriHost: string;
+    try {
+      const parsedRuri = new URL(body.ruri);
+      if (parsedRuri.protocol !== "https:") {
+        return err("ruri must use https://", 400);
+      }
+      ruriHost = parsedRuri.hostname.toLowerCase().replace(/\.$/, "");
+    } catch {
+      return err("ruri must be a valid https:// URL", 400);
+    }
+    const domain = binding.value.trim().toLowerCase().replace(/\.$/, "");
+    if (!domain || (ruriHost !== domain && !ruriHost.endsWith(`.${domain}`))) {
+      return err("ruri hostname must match or be a subdomain of binding.value", 400);
+    }
   }
 
   const stored = await env.RRF_KV.get(`robot:${rrn}`, "text");

@@ -52,7 +52,7 @@ describe("POST /v2/orchestrators/[id]/consent", () => {
     const registered = await makeTestKeypair();
     const impostor = await makeTestKeypair();
     const env = await pendingEnv({ [`robot:${RRN_A}`]: makeRobotRecord(RRN_A, registered) });
-    const signed = await signComplianceBody({ rrn: RRN_A, grant: true }, impostor);
+    const signed = await signComplianceBody({ orchestrator_id: ID, rrn: RRN_A, grant: true }, impostor);
     const res = await call(env, req(signed));
     expect(res.status).toBe(401);
     const stored = JSON.parse((env as any).__store[`orchestrator:${ID}`]);
@@ -62,7 +62,7 @@ describe("POST /v2/orchestrators/[id]/consent", () => {
   it("401s when the named RRN is not registered at all", async () => {
     const kp = await makeTestKeypair();
     const env = await pendingEnv();
-    const signed = await signComplianceBody({ rrn: RRN_A, grant: true }, kp);
+    const signed = await signComplianceBody({ orchestrator_id: ID, rrn: RRN_A, grant: true }, kp);
     const res = await call(env, req(signed));
     expect(res.status).toBe(401);
   });
@@ -73,7 +73,7 @@ describe("POST /v2/orchestrators/[id]/consent", () => {
       [`robot:${RRN_A}`]: makeRobotRecord(RRN_A, kp),
       [`revocation:${RRN_A}`]: JSON.stringify({ revoked_at: "2026-09-01T00:00:00Z", reason: "test" }),
     });
-    const signed = await signComplianceBody({ rrn: RRN_A, grant: true }, kp);
+    const signed = await signComplianceBody({ orchestrator_id: ID, rrn: RRN_A, grant: true }, kp);
     const res = await call(env, req(signed));
     expect(res.status).toBe(403);
   });
@@ -81,7 +81,7 @@ describe("POST /v2/orchestrators/[id]/consent", () => {
   it("accepts a correctly signed grant and records it", async () => {
     const kp = await makeTestKeypair();
     const env = await pendingEnv({ [`robot:${RRN_A}`]: makeRobotRecord(RRN_A, kp) });
-    const signed = await signComplianceBody({ rrn: RRN_A, grant: true }, kp);
+    const signed = await signComplianceBody({ orchestrator_id: ID, rrn: RRN_A, grant: true }, kp);
     const res = await call(env, req(signed));
     expect(res.status).toBe(200);
     const out = await res.json() as any;
@@ -98,8 +98,8 @@ describe("POST /v2/orchestrators/[id]/consent", () => {
       [`robot:${RRN_A}`]: makeRobotRecord(RRN_A, kpA),
       [`robot:${RRN_B}`]: makeRobotRecord(RRN_B, kpB),
     });
-    await call(env, req(await signComplianceBody({ rrn: RRN_A, grant: true }, kpA)));
-    const res = await call(env, req(await signComplianceBody({ rrn: RRN_B, grant: true }, kpB)));
+    await call(env, req(await signComplianceBody({ orchestrator_id: ID, rrn: RRN_A, grant: true }, kpA)));
+    const res = await call(env, req(await signComplianceBody({ orchestrator_id: ID, rrn: RRN_B, grant: true }, kpB)));
     expect(res.status).toBe(200);
     expect((await res.json() as any).status).toBe("active");
   });
@@ -107,7 +107,7 @@ describe("POST /v2/orchestrators/[id]/consent", () => {
   it("a signed denial revokes immediately", async () => {
     const kp = await makeTestKeypair();
     const env = await pendingEnv({ [`robot:${RRN_A}`]: makeRobotRecord(RRN_A, kp) });
-    const res = await call(env, req(await signComplianceBody({ rrn: RRN_A, grant: false }, kp)));
+    const res = await call(env, req(await signComplianceBody({ orchestrator_id: ID, rrn: RRN_A, grant: false }, kp)));
     expect(res.status).toBe(200);
     expect((await res.json() as any).status).toBe("revoked");
     const revocations = JSON.parse((env as any).__store["revocations"]);
@@ -118,7 +118,16 @@ describe("POST /v2/orchestrators/[id]/consent", () => {
     const kp = await makeTestKeypair();
     const OTHER = "RRN-000000000009";
     const env = await pendingEnv({ [`robot:${OTHER}`]: makeRobotRecord(OTHER, kp) });
-    const res = await call(env, req(await signComplianceBody({ rrn: OTHER, grant: true }, kp)));
+    const res = await call(env, req(await signComplianceBody({ orchestrator_id: ID, rrn: OTHER, grant: true }, kp)));
     expect(res.status).toBe(403);
+  });
+
+  it("400s cross-orchestrator replay when orchestrator_id is missing or mismatched", async () => {
+    const kp = await makeTestKeypair();
+    const env = await pendingEnv({ [`robot:${RRN_A}`]: makeRobotRecord(RRN_A, kp) });
+    const missingId = await signComplianceBody({ rrn: RRN_A, grant: true }, kp);
+    expect((await call(env, req(missingId))).status).toBe(400);
+    const wrongId = await signComplianceBody({ orchestrator_id: "orch-other000000000", rrn: RRN_A, grant: true }, kp);
+    expect((await call(env, req(wrongId))).status).toBe(400);
   });
 });

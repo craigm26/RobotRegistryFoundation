@@ -130,4 +130,30 @@ describe("resolveKidToAuthority", () => {
     expect(result).not.toBeNull();
     expect(result!.ran).toBe("RAN-000000000002");
   });
+
+  it("returns null when the resolved authority has status='revoked'", async () => {
+    const mapping: KidMapping = {
+      ran: "RAN-000000000001",
+      valid_from: "2026-01-01T00:00:00Z",
+      valid_until: "2027-01-01T00:00:00Z",
+      registered_at: "2026-01-01T00:00:00Z",
+      registered_by: "RAN-000000000001",
+    };
+    const authority = {
+      ran: "RAN-000000000001",
+      signing_pub: "FAKE-ED25519-PUB",
+      pq_signing_pub: "FAKE-ML-DSA-PUB",
+      status: "revoked",
+    };
+    const { RRF_KV } = makeEnv({
+      "kid:revoked-kid:2026-01-01T00:00:00Z": JSON.stringify(mapping),
+      "authority:RAN-000000000001": JSON.stringify(authority),
+    });
+    const result = await resolveKidToAuthority(
+      { RRF_KV } as { RRF_KV: KVNamespace },
+      "revoked-kid",
+      "2026-05-04T12:00:00Z",
+    );
+    expect(result).toBeNull();
+  });
 });
