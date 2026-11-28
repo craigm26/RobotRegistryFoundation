@@ -1,0 +1,20 @@
+---
+/**
+ * Not found. Without this page Cloudflare Pages answered every unknown path with the home
+ * page and status 200, so a client could not tell "no such robot" or "no such endpoint"
+ * from success (rcan-spec #247). Pages serves dist/404.html with status 404.
+ */
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout title="Not found" description="This page does not exist.">
+  <div class="pt-16 max-w-2xl mx-auto">
+    <h1 class="text-3xl font-semibold mb-4">Not found</h1>
+    <p class="text-text-muted mb-6">There is no page at this address.</p>
+    <ul class="space-y-2 text-text-muted">
+      <li>To look up a robot by its RRN, use the resolver: <code class="font-mono">https://rcan.dev/api/v1/resolve/RRN-000000000015</code></li>
+      <li>Registry: <a class="text-accent hover:underline" href="/registry/">/registry/</a></li>
+      <li>API reference: <a class="text-accent hover:underline" href="https://docs.robotregistryfoundation.org/api/">docs.robotregistryfoundation.org/api/</a></li>
+    </ul>
+  </div>
+</BaseLayout>
