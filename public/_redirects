@@ -16,3 +16,8 @@
 /verification/                https://docs.robotregistryfoundation.org/verification/         301
 /rcan-integration             https://docs.robotregistryfoundation.org/rcan-integration/     301
 /rcan-integration/            https://docs.robotregistryfoundation.org/rcan-integration/     301
+
+# Robot links: no robot page exists on this site yet. Send /r/<RRN> to the machine resolver,
+# which answers with JSON and a real 404 for an unknown RRN (rcan-spec #243, #247).
+/r/:rrn                       https://rcan.dev/api/v1/resolve/:rrn                      302
+/r/:rrn/                      https://rcan.dev/api/v1/resolve/:rrn                      302
