@@ -80,13 +80,22 @@ export async function verifyRunBundleHybrid(
     return { ok: false, status: 500, error: "authority record corrupt" };
   }
 
-  // 3. Key-match check: body.pq_signing_pub must equal the registered ML-DSA key
-  //    (or one of pq_signing_pub_prior[] during key rotation).
-  const acceptedPqPubs = [auth.pq_signing_pub];
-  if (Array.isArray(auth.pq_signing_pub_prior)) {
-    acceptedPqPubs.push(...auth.pq_signing_pub_prior);
+  // 2b. Reject revoked or non-active authorities.
+  if (auth.status && auth.status !== "active") {
+    return { ok: false, status: 403, error: `gateway_ran ${gatewayRan} is ${auth.status}` };
   }
-  if (!acceptedPqPubs.includes(bodyPqPub)) {
+
+  // 3. Key-match check: body.pq_signing_pub must equal the current registered
+  //    ML-DSA key. If it matches a rotated-out prior key in pq_signing_pub_prior[],
+  //    fail closed with 410 Gone (RRF#98 Option 2: rotation is final).
+  if (bodyPqPub !== auth.pq_signing_pub) {
+    if (Array.isArray(auth.pq_signing_pub_prior) && auth.pq_signing_pub_prior.includes(bodyPqPub)) {
+      return {
+        ok: false,
+        status: 410,
+        error: "signing key has been rotated; please re-sign with current key",
+      };
+    }
     return { ok: false, status: 403, error: "pq_signing_pub does not match registered key for this RAN" };
   }
 

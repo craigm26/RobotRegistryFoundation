@@ -104,4 +104,16 @@ describe("POST /v2/packages/register", () => {
     expect(proof.sig).toBeDefined();
     expect(proof.name).toBe(fx.http_body.name);
   });
+
+  it("rejects mismatched ed25519_pub vs sig.ed25519_pub (400)", async () => {
+    const env = makeEnv();
+    const mismatched = {
+      ...fx.http_body,
+      ed25519_pub: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    };
+    const res = await onRequestPost({ request: makePost(mismatched), env } as any);
+    expect(res.status).toBe(400);
+    const body = await res.json() as { error: string };
+    expect(body.error).toMatch(/ed25519_pub/i);
+  });
 });

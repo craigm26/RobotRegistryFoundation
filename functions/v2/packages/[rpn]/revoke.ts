@@ -41,6 +41,12 @@ export const onRequestPost: PagesFunction<Env, "rpn"> = async ({ request, env, p
   }
 
   if (!body.reason) return err("Required: reason", 400);
+  if (body.rpn !== rpn || body.action !== "revoke") {
+    return err("Signed body must bind rpn matching URL and action:'revoke'", 400);
+  }
+  if (sig.ed25519_pub !== record.publisher.ed25519_pub) {
+    return err("sig.ed25519_pub does not match registered publisher key", 400);
+  }
 
   // Verify against the stored publisher key (NOT any key in the body).
   const pqPub = Uint8Array.from(atob(record.publisher.pq_signing_pub), c => c.charCodeAt(0));

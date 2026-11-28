@@ -107,4 +107,58 @@ describe("verifyM2mTrustedJwt", () => {
       expect(r.error).toMatch(/signature verification failed/i);
     }
   });
+
+  async function mintSignedJwt(payload: Record<string, unknown>) {
+    const kp = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]) as CryptoKeyPair;
+    const spki = new Uint8Array(await crypto.subtle.exportKey("spki", kp.publicKey));
+    const pem = `-----BEGIN PUBLIC KEY-----\n${btoa(String.fromCharCode(...spki))}\n-----END PUBLIC KEY-----\n`;
+    const toB64Url = (u8: Uint8Array) =>
+      btoa(String.fromCharCode(...u8)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const enc = new TextEncoder();
+    const h = toB64Url(enc.encode(JSON.stringify({ alg: "EdDSA", typ: "JWT" })));
+    const p = toB64Url(enc.encode(JSON.stringify(payload)));
+    const sig = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, kp.privateKey, enc.encode(`${h}.${p}`)));
+    return { jwt: `${h}.${p}.${toB64Url(sig)}`, pem };
+  }
+
+  it("accepts a valid non-revoked JWT and rejects revoked sub or jti with 401", async () => {
+    const claims = {
+      iss: "rrf.rcan.dev",
+      sub: "orch-abc1234567890123",
+      jti: "jti-unique-001",
+      exp: Math.floor(Date.now() / 1000) + 3600,
+      rcan_scopes: ["fleet.trusted"],
+      fleet_rrns: ["RRN-000000000001"],
+    };
+    const { jwt, pem } = await mintSignedJwt(claims);
+    const req = () => new Request("https://robotregistryfoundation.org/v2/compliance-bundle", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${jwt}` },
+    });
+
+    const okRes = await verifyM2mTrustedJwt(makeEnv({ "rrf:root:pubkey": pem }), req(), "RRN-000000000001");
+    expect(okRes.ok).toBe(true);
+
+    const revSubEnv = makeEnv({
+      "rrf:root:pubkey": pem,
+      revocations: JSON.stringify({ revoked_orchestrators: ["orch-abc1234567890123"], revoked_jtis: [] }),
+    });
+    const revSub = await verifyM2mTrustedJwt(revSubEnv, req(), "RRN-000000000001");
+    expect(revSub.ok).toBe(false);
+    if (!revSub.ok) {
+      expect(revSub.status).toBe(401);
+      expect(revSub.error).toMatch(/revoked/i);
+    }
+
+    const revJtiEnv = makeEnv({
+      "rrf:root:pubkey": pem,
+      revocations: JSON.stringify({ revoked_orchestrators: [], revoked_jtis: ["jti-unique-001"] }),
+    });
+    const revJti = await verifyM2mTrustedJwt(revJtiEnv, req(), "RRN-000000000001");
+    expect(revJti.ok).toBe(false);
+    if (!revJti.ok) {
+      expect(revJti.status).toBe(401);
+      expect(revJti.error).toMatch(/revoked/i);
+    }
+  });
 });

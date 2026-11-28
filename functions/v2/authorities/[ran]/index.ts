@@ -6,6 +6,7 @@
  */
 
 import type { AuthorityRecord } from "../../_lib/types.js";
+import { timingSafeEqual } from "../../_lib/compliance-auth.js";
 
 export interface Env {
   RRF_KV: KVNamespace;
@@ -35,7 +36,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ params, env }) => {
 export const onRequestDelete: PagesFunction<Env> = async ({ params, env, request }) => {
   // Admin-token gated. Soft-delete: sets status to "revoked"; record persists.
   const auth = request.headers.get("Authorization") ?? "";
-  if (!env.RRF_ADMIN_TOKEN || auth !== `Bearer ${env.RRF_ADMIN_TOKEN}`) {
+  if (!env.RRF_ADMIN_TOKEN || !timingSafeEqual(auth, `Bearer ${env.RRF_ADMIN_TOKEN}`)) {
     return json({ error: "unauthorized" }, 401);
   }
   const ran = String(params.ran ?? "");

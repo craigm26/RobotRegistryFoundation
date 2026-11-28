@@ -15,6 +15,7 @@ import { nextId, isValidId } from "../_lib/id.js";
 import type { RobotRecord } from "../_lib/types.js";
 import { verifyBody } from "rcan-ts";
 import { pickAssurance, validateAssurance } from "../_lib/assurance.js";
+import { redactRobotRecord } from "../_lib/redact.js";
 
 export interface Env { RRF_KV: KVNamespace }
 
@@ -95,15 +96,21 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 };
 
 export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
-  // GET /v2/robots/register — list recently registered robots
+  // GET /v2/robots/register — list recently registered robots (redacted)
   const list = await env.RRF_KV.list({ prefix: "robot:", limit: 100 });
-  const robots = await Promise.all(
+  const rawRobots = await Promise.all(
     list.keys.map(async (k) => {
       const val = await env.RRF_KV.get(k.name, "text");
-      return val ? JSON.parse(val) : null;
+      if (!val) return null;
+      try {
+        return redactRobotRecord(JSON.parse(val));
+      } catch {
+        return null;
+      }
     })
   );
-  return ok({ robots: robots.filter(Boolean), total: robots.length });
+  const robots = rawRobots.filter(Boolean);
+  return ok({ robots, total: robots.length });
 };
 
 function ok(data: unknown, status = 200): Response {

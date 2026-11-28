@@ -197,7 +197,10 @@ describe("POST /v2/compatibility-matrix", () => {
 
   it("rejects 401 when verifyEnvelope returns false", async () => {
     const auth = makeAuthority();
-    const env = { RRF_KV: makeKV({ [`authority:${AGGREGATOR_RAN}`]: JSON.stringify(auth) }) } as any;
+    const env = {
+      RRF_KV: makeKV({ [`authority:${AGGREGATOR_RAN}`]: JSON.stringify(auth) }),
+      COMPAT_MATRIX_ALLOWED_RANS: AGGREGATOR_RAN,
+    } as any;
     __setVerifyEnvelopeForTests(async () => false);
     const r = await onRequestPost({
       env,
@@ -206,10 +209,52 @@ describe("POST /v2/compatibility-matrix", () => {
     expect(r.status).toBe(401);
   });
 
-  it("stores envelope under both `:latest` and `:<YYYY-MM-DD>` on success", async () => {
+  it("rejects 403 fail-closed when no allowlist is configured", async () => {
+    const auth = makeAuthority();
+    const env = { RRF_KV: makeKV({ [`authority:${AGGREGATOR_RAN}`]: JSON.stringify(auth) }) } as any;
+    __setVerifyEnvelopeForTests(async () => true);
+    const r = await onRequestPost({
+      env,
+      request: new Request("https://x/", { method: "POST", body: JSON.stringify(makeEnvelope()), headers: { "Content-Type": "application/json" } }),
+    } as any);
+    expect(r.status).toBe(403);
+  });
+
+  it("rejects 403 when RAN is not in allowlist", async () => {
+    const auth = makeAuthority();
+    const env = {
+      RRF_KV: makeKV({ [`authority:${AGGREGATOR_RAN}`]: JSON.stringify(auth) }),
+      COMPAT_MATRIX_ALLOWED_RANS: "RAN-000000000999",
+    } as any;
+    __setVerifyEnvelopeForTests(async () => true);
+    const r = await onRequestPost({
+      env,
+      request: new Request("https://x/", { method: "POST", body: JSON.stringify(makeEnvelope()), headers: { "Content-Type": "application/json" } }),
+    } as any);
+    expect(r.status).toBe(403);
+  });
+
+  it("rejects 400 on malformed base64 length (e.g. 'a')", async () => {
+    const auth = makeAuthority();
+    const env = {
+      RRF_KV: makeKV({ [`authority:${AGGREGATOR_RAN}`]: JSON.stringify(auth) }),
+      COMPAT_MATRIX_ALLOWED_RANS: AGGREGATOR_RAN,
+    } as any;
+    const r = await onRequestPost({
+      env,
+      request: new Request("https://x/", {
+        method: "POST",
+        body: JSON.stringify(makeEnvelope({ payload: "a" })),
+        headers: { "Content-Type": "application/json" },
+      }),
+    } as any);
+    expect(r.status).toBe(400);
+  });
+
+  it("stores envelope under both `:latest` and `:<YYYY-MM-DD>` on success (env allowlist)", async () => {
     const auth = makeAuthority();
     const kv = makeKV({ [`authority:${AGGREGATOR_RAN}`]: JSON.stringify(auth) });
-    const env = { RRF_KV: kv } as any;
+    const env = { RRF_KV: kv, COMPAT_MATRIX_ALLOWED_RANS: AGGREGATOR_RAN } as any;
     const verifyFn = vi.fn().mockResolvedValue(true);
     __setVerifyEnvelopeForTests(verifyFn);
     const env_ = makeEnvelope({ signed_at: "2026-05-04T14:21:42Z" });
@@ -228,9 +273,27 @@ describe("POST /v2/compatibility-matrix", () => {
     expect(out.date).toBe("2026-05-04");
   });
 
+  it("accepts envelope when RAN is allowlisted via KV config key", async () => {
+    const auth = makeAuthority();
+    const kv = makeKV({
+      [`authority:${AGGREGATOR_RAN}`]: JSON.stringify(auth),
+      "config:compatibility-matrix-allowed-rans": JSON.stringify([AGGREGATOR_RAN]),
+    });
+    const env = { RRF_KV: kv } as any;
+    __setVerifyEnvelopeForTests(async () => true);
+    const r = await onRequestPost({
+      env,
+      request: new Request("https://x/", { method: "POST", body: JSON.stringify(makeEnvelope()), headers: { "Content-Type": "application/json" } }),
+    } as any);
+    expect(r.status).toBe(201);
+  });
+
   it("accepts envelope with only signature_mldsa65 (Ed25519 optional)", async () => {
     const auth = makeAuthority();
-    const env = { RRF_KV: makeKV({ [`authority:${AGGREGATOR_RAN}`]: JSON.stringify(auth) }) } as any;
+    const env = {
+      RRF_KV: makeKV({ [`authority:${AGGREGATOR_RAN}`]: JSON.stringify(auth) }),
+      COMPAT_MATRIX_ALLOWED_RANS: AGGREGATOR_RAN,
+    } as any;
     __setVerifyEnvelopeForTests(async () => true);
     const env_ = makeEnvelope({ alg: ["ML-DSA-65"] });
     delete (env_ as any).kid;

@@ -76,6 +76,39 @@ async function handlePost(request: Request, env: Env, rmn: string): Promise<Resp
     return json({ error: "Document rmn does not match URL rmn" }, 400);
   }
 
+  // Verify the target model exists and the submitting robot is authorized for it.
+  const modelRaw = await env.RRF_KV.get(`model:${rmn}`, "text");
+  if (!modelRaw) {
+    return json({ error: `Model not found: ${rmn}` }, 404);
+  }
+  let modelRecord: Record<string, unknown>;
+  try {
+    modelRecord = JSON.parse(modelRaw) as Record<string, unknown>;
+  } catch {
+    return json({ error: "Model record corrupted" }, 500);
+  }
+
+  const robotRaw = await env.RRF_KV.get(`robot:${submitterRrn}`, "text");
+  let robotRecord: Record<string, unknown> = {};
+  if (robotRaw) {
+    try {
+      robotRecord = JSON.parse(robotRaw) as Record<string, unknown>;
+    } catch {
+      return json({ error: "Robot record corrupted" }, 500);
+    }
+  }
+
+  const keyAuthorized =
+    typeof modelRecord.pq_signing_pub === "string" &&
+    typeof robotRecord.pq_signing_pub === "string" &&
+    modelRecord.pq_signing_pub === robotRecord.pq_signing_pub;
+  const rrnAuthorized =
+    Array.isArray(modelRecord.authorized_rrns) &&
+    modelRecord.authorized_rrns.includes(submitterRrn);
+  if (!keyAuthorized && !rrnAuthorized) {
+    return json({ error: "Submitter robot is not authorized to update EU register for this model" }, 403);
+  }
+
   const now = new Date().toISOString();
   const stored = JSON.stringify({ ...doc, _received_at: now, _submitted_by_rrn: submitterRrn });
   await env.RRF_KV.put(`compliance:eu-register:${rmn}`, stored, { expirationTtl: TEN_YEARS_SECS });

@@ -65,9 +65,25 @@ describe("GET /v2/models/[rmn]/eu-register (public)", () => {
 });
 
 describe("POST /v2/models/[rmn]/eu-register", () => {
+  function makeModelRecord(rmn: string, kp: Awaited<ReturnType<typeof makeTestKeypair>>, extra: Record<string, unknown> = {}) {
+    return JSON.stringify({
+      rmn,
+      name: "test-model",
+      version: "1.0",
+      model_family: "vla",
+      pq_signing_pub: btoa(String.fromCharCode(...kp.mlDsa.publicKey)),
+      pq_kid: "testkid1",
+      registered_at: "2026-04-24T00:00:00Z",
+      ...extra,
+    });
+  }
+
   it("derives submitter from signed doc.system.rrn (no header needed) and returns 201", async () => {
     const kp = await makeTestKeypair();
-    const env = makeEnv({ [`robot:${RRN}`]: makeRobotRecord(RRN, kp) });
+    const env = makeEnv({
+      [`robot:${RRN}`]: makeRobotRecord(RRN, kp),
+      [`model:${RMN}`]: makeModelRecord(RMN, kp),
+    });
     const doc = buildEuRegisterEntry(validEntryInput());
     const signed = await signComplianceBody(doc as unknown as Record<string, unknown>, kp);
     const res = await onRequest({
@@ -87,7 +103,10 @@ describe("POST /v2/models/[rmn]/eu-register", () => {
     // Attacker sends a doc signed by RRN-A but claims RRN-B via header.
     // The server must trust the signed doc.system.rrn, not the header.
     const kp = await makeTestKeypair();
-    const env = makeEnv({ [`robot:${RRN}`]: makeRobotRecord(RRN, kp) });
+    const env = makeEnv({
+      [`robot:${RRN}`]: makeRobotRecord(RRN, kp),
+      [`model:${RMN}`]: makeModelRecord(RMN, kp),
+    });
     const doc = buildEuRegisterEntry(validEntryInput());
     const signed = await signComplianceBody(doc as unknown as Record<string, unknown>, kp);
     const res = await onRequest({
@@ -98,6 +117,28 @@ describe("POST /v2/models/[rmn]/eu-register", () => {
 
     const stored = JSON.parse(env.__store[`compliance:eu-register:${RMN}`]);
     expect(stored._submitted_by_rrn).toBe(RRN);  // from signed doc, NOT from header
+  });
+
+  it("404 when model RMN does not exist", async () => {
+    const kp = await makeTestKeypair();
+    const env = makeEnv({ [`robot:${RRN}`]: makeRobotRecord(RRN, kp) });
+    const doc = buildEuRegisterEntry(validEntryInput());
+    const signed = await signComplianceBody(doc as unknown as Record<string, unknown>, kp);
+    const res = await onRequest({ request: req("POST", signed), env, params: { rmn: RMN } } as any);
+    expect(res.status).toBe(404);
+  });
+
+  it("403 when an unrelated self-registered robot attempts to overwrite another model's EU register", async () => {
+    const modelOwnerKp = await makeTestKeypair();
+    const attackerKp = await makeTestKeypair();
+    const env = makeEnv({
+      [`robot:${RRN}`]: makeRobotRecord(RRN, attackerKp),
+      [`model:${RMN}`]: makeModelRecord(RMN, modelOwnerKp),
+    });
+    const doc = buildEuRegisterEntry(validEntryInput());
+    const signed = await signComplianceBody(doc as unknown as Record<string, unknown>, attackerKp);
+    const res = await onRequest({ request: req("POST", signed), env, params: { rmn: RMN } } as any);
+    expect(res.status).toBe(403);
   });
 
   it("400 when signed doc is missing system.rrn", async () => {

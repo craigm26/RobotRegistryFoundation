@@ -10,6 +10,7 @@
 
 import { isValidId } from "../../_lib/id.js";
 import { isRevoked } from "../../_lib/revocation.js";
+import { timingSafeEqual } from "../../_lib/compliance-auth.js";
 import { verifyBody } from "rcan-ts";
 import { redactRobotRecord } from "../../_lib/redact.js";
 import { ASSURANCE_FIELDS, presentAssurance, validateAssurance } from "../../_lib/assurance.js";
@@ -69,6 +70,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ env, params }) => {
 
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const rrn = params.rrn as string;
+  if (!isValidId(rrn, "RRN")) return err("Invalid RRN format", 400);
+
   const auth = request.headers.get("Authorization");
   const apiKey = auth?.startsWith("Bearer ") ? auth.slice(7) : null;
   if (!apiKey) return err("Missing bearer token", 401);
@@ -79,7 +82,9 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
 
   if (await isRevoked(env, rrn)) return err("Record is revoked", 403);
 
-  if (record.api_key !== apiKey) return err("Unauthorized", 403);
+  if (typeof record.api_key !== "string" || !timingSafeEqual(record.api_key, apiKey)) {
+    return err("Unauthorized", 403);
+  }
 
   let body: Record<string, unknown>;
   try { body = await request.json() as Record<string, unknown>; }
@@ -98,7 +103,7 @@ async function handleSigningKeyUpgrade(
   rrn: string,
 ): Promise<Response> {
   if (record.pq_signing_pub) {
-    return err("Record already signed; key rotation not supported in v0.9.1", 409);
+    return err("Record already signed; use POST /v2/robots/:rrn/rotate-key", 409);
   }
   const pq_signing_pub = body.pq_signing_pub as string | undefined;
   const pq_kid = body.pq_kid as string | undefined;
@@ -174,8 +179,11 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
 
   const raw = await env.RRF_KV.get(`robot:${rrn}`, "text");
   if (!raw) return err("Not found", 404);
+  if (await isRevoked(env, rrn)) return err("Record is revoked", 403);
   const record = JSON.parse(raw);
-  if (record.api_key !== apiKey) return err("Unauthorized", 403);
+  if (typeof record.api_key !== "string" || !timingSafeEqual(record.api_key, apiKey)) {
+    return err("Unauthorized", 403);
+  }
 
   await env.RRF_KV.delete(`robot:${rrn}`);
   return new Response(null, { status: 204 });

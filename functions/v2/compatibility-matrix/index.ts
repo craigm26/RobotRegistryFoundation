@@ -24,10 +24,37 @@ import { verifyMlDsa } from "rcan-ts";
 
 export interface Env {
   RRF_KV: KVNamespace;
+  /** Comma-separated RAN allowlist authorized to publish the compatibility matrix. */
+  COMPAT_MATRIX_ALLOWED_RANS?: string;
 }
 
 const AGGREGATOR_PURPOSE = "compatibility-matrix-aggregate";
 const KV_LATEST = "compatibility-matrix:latest";
+const KV_ALLOWED_RANS = "config:compatibility-matrix-allowed-rans";
+
+async function resolveAllowedRans(env: Env): Promise<Set<string>> {
+  const allowed = new Set<string>();
+  if (typeof env.COMPAT_MATRIX_ALLOWED_RANS === "string") {
+    for (const part of env.COMPAT_MATRIX_ALLOWED_RANS.split(",")) {
+      const trimmed = part.trim();
+      if (trimmed) allowed.add(trimmed);
+    }
+  }
+  const kvRaw = await env.RRF_KV.get(KV_ALLOWED_RANS, "text");
+  if (kvRaw) {
+    try {
+      const parsed = JSON.parse(kvRaw);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (typeof item === "string" && item.trim()) allowed.add(item.trim());
+        }
+      }
+    } catch {
+      // Malformed KV allowlist — fail closed (do not add entries).
+    }
+  }
+  return allowed;
+}
 
 function json(obj: unknown, status = 200): Response {
   return new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json" } });
@@ -41,9 +68,11 @@ function fromB64(s: string): Uint8Array {
 }
 
 // Standard base64 character set (NOT base64url). Anchored; allows 0-2 trailing '='.
-// Validating up-front in isValidEnvelope means downstream fromB64() / atob() cannot
-// throw DOMException on malformed input — keeps verifier code clean (no try/catch).
 const B64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+
+function isValidB64(s: unknown): s is string {
+  return typeof s === "string" && s.length > 0 && s.length % 4 === 0 && B64_RE.test(s);
+}
 
 function isValidEnvelope(x: unknown): x is VersionTupleEnvelope {
   if (!x || typeof x !== "object") return false;
@@ -53,12 +82,12 @@ function isValidEnvelope(x: unknown): x is VersionTupleEnvelope {
   if (e.alg.length === 2 && e.alg[1] !== "Ed25519") return false;
   if (e.alg.length > 2) return false;
   if (typeof e.pq_kid !== "string" || !/^[0-9a-f]{8,}$/.test(e.pq_kid)) return false;
-  if (typeof e.payload !== "string" || !B64_RE.test(e.payload)) return false;
-  if (typeof e.signature_mldsa65 !== "string" || !B64_RE.test(e.signature_mldsa65)) return false;
+  if (!isValidB64(e.payload)) return false;
+  if (!isValidB64(e.signature_mldsa65)) return false;
   if (typeof e.signed_at !== "string") return false;
   // dependentRequired: signature_ed25519 → kid
   if (e.signature_ed25519 !== undefined) {
-    if (typeof e.signature_ed25519 !== "string" || !B64_RE.test(e.signature_ed25519)) return false;
+    if (!isValidB64(e.signature_ed25519)) return false;
     if (typeof e.kid !== "string" || !/^[0-9a-f]{8,}$/.test(e.kid)) return false;
   } else if (e.kid !== undefined && (typeof e.kid !== "string" || !/^[0-9a-f]{8,}$/.test(e.kid))) {
     // If kid is present without ed25519, it must still be a valid hex string;
@@ -77,12 +106,18 @@ async function realVerifyEnvelope(
   envelope: VersionTupleEnvelope,
   authority: AuthorityRecord,
 ): Promise<boolean> {
-  const msg = fromB64(envelope.payload);
-  const pqPub = fromB64(authority.pq_signing_pub);
-  const pqSig = fromB64(envelope.signature_mldsa65);
-
-  // ML-DSA-65 always required.
-  if (!verifyMlDsa(pqPub, msg, pqSig)) return false;
+  let msg: Uint8Array;
+  let pqPub: Uint8Array;
+  let pqSig: Uint8Array;
+  try {
+    msg = fromB64(envelope.payload);
+    pqPub = fromB64(authority.pq_signing_pub);
+    pqSig = fromB64(envelope.signature_mldsa65);
+    // ML-DSA-65 always required.
+    if (!verifyMlDsa(pqPub, msg, pqSig)) return false;
+  } catch {
+    return false;
+  }
 
   // Ed25519 conditional.
   if (envelope.signature_ed25519) {
@@ -168,6 +203,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ env, request }) => {
   }
   if (envelope.pq_kid !== authority.pq_kid) {
     return json({ error: "pq_kid does not match registered authority" }, 401);
+  }
+
+  // Fail-closed RAN allowlist: self-registered authorities cannot overwrite the global matrix.
+  const allowedRans = await resolveAllowedRans(env);
+  if (!allowedRans.has(envelope.ran)) {
+    return json({ error: `authority ${envelope.ran} is not allowlisted to publish the compatibility matrix` }, 403);
   }
 
   // Signature verification (via the test-overridable seam).

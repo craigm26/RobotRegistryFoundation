@@ -51,7 +51,7 @@ Each robot in `src/content/robots/` must have:
     "sensors": ["..."],
     "actuators": ["..."]
   },
-  "verification_status": "community | verified | manufacturer | certified",
+  "verification_status": "unverified | community | manufacturer_claimed | manufacturer_verified",
   "ruri": "rcan://host:port/robot-id",
   "rcan_version": "3.2",
   "opencastor_version": "see PyPI",
@@ -68,18 +68,18 @@ Each robot in `src/content/robots/` must have:
 
 | Badge | Name | Meaning |
 |---|---|---|
-| ⬜ | Community | Self-reported; no independent verification |
-| 🟡 | Verified | Identity verified via registry process |
-| 🔵 | Manufacturer-claimed | DNS TXT record proves domain ownership |
-| ✅ | Manufacturer-verified | Signed attestation reviewed by RRF (gold standard) |
+| ⬜ | `unverified` | Self-registered via API; no independent verification |
+| 🟡 | `community` | Maintainer-curated via PR against `src/content/robots/<slug>.json` |
+| 🔵 | `manufacturer_claimed` | DNS TXT record proves domain ownership |
+| ✅ | `manufacturer_verified` | DNS TXT + signed attestation + RURI manifest verified by RRF (gold standard) |
 
-Tier transitions: ⬜ → 🟡 → 🔵 → ✅ (no skipping)
+Tier transitions: `unverified` → `community` → `manufacturer_claimed` → `manufacturer_verified` (no downgrades)
 
 ## Registry Search/Filter (registry/index.astro)
 
 The registry page has client-side search + filter:
 - Search input debounced 200ms — matches `data-name`, `data-manufacturer`, `data-model`, `data-tags`
-- Verification filter pills: `all | community | verified | manufacturer | certified`
+- Verification filter pills: `all | unverified | community | manufacturer_claimed | manufacturer_verified`
 - Robot cards have `data-verification` attribute for filter matching
 - Empty state shown when no results match
 

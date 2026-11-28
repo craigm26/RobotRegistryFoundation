@@ -14,6 +14,8 @@
  */
 
 import { nextId, isValidId } from "../_lib/id.js";
+import { isRevoked } from "../_lib/revocation.js";
+import { timingSafeEqual } from "../_lib/compliance-auth.js";
 import type { ComponentRecord, ComponentType } from "../_lib/types.js";
 import { verifyBody } from "rcan-ts";
 
@@ -50,11 +52,19 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return err("Unsigned registration not permitted (RCAN 3.0 §2.2)", 400);
   }
 
-  // Verify parent robot exists BEFORE checking signature — fail-fast on
-  // the cheaper check is fine; signature verify is the expensive step.
+  // Verify parent robot exists and is not revoked BEFORE signature verify.
   const parentRobot = await env.RRF_KV.get(`robot:${parent_rrn}`, "text");
   if (!parentRobot) {
     return err(`Parent robot not found: ${parent_rrn}`, 404);
+  }
+  if (await isRevoked(env, parent_rrn)) {
+    return err(`Parent robot is revoked: ${parent_rrn}`, 403);
+  }
+  let parentRecord: Record<string, unknown>;
+  try {
+    parentRecord = JSON.parse(parentRobot) as Record<string, unknown>;
+  } catch {
+    return err("Parent robot record corrupted", 500);
   }
 
   const signedFields: Record<string, unknown> = {
@@ -72,6 +82,21 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     verified = await verifyBody({ ...signedFields, sig }, pqPub);
   } catch { /* verified stays false */ }
   if (!verified) return err("Signature verification failed", 400);
+
+  // Caller must be authorized by the parent robot (either its registered PQ key
+  // signed this payload, or the caller presented the parent robot's Bearer api_key).
+  const authHeader = request.headers.get("Authorization");
+  const bearer = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : null;
+  const bearerAuthorized =
+    typeof parentRecord.api_key === "string" &&
+    bearer !== null &&
+    timingSafeEqual(parentRecord.api_key, bearer);
+  const keyAuthorized =
+    typeof parentRecord.pq_signing_pub === "string" &&
+    parentRecord.pq_signing_pub === pq_signing_pub;
+  if (!bearerAuthorized && !keyAuthorized) {
+    return err("Component registration requires authorization from parent robot", 403);
+  }
 
   const rcn = await nextId(env.RRF_KV, "RCN");
 
@@ -95,8 +120,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   });
 
   // Link component back to parent robot
-  const parentRecord = JSON.parse(parentRobot);
-  parentRecord.components = [...(parentRecord.components ?? []), rcn];
+  parentRecord.components = [...((parentRecord.components as string[] | undefined) ?? []), rcn];
   parentRecord.updated_at = new Date().toISOString();
   await env.RRF_KV.put(`robot:${parent_rrn}`, JSON.stringify(parentRecord), {
     expirationTtl: 365 * 24 * 3600 * 10,

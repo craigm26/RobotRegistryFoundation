@@ -79,6 +79,36 @@ export async function verifyAttestation(
   } catch { /* sigOk stays false */ }
   if (!sigOk) return { ok: false, error: "attestation sig verification failed" };
 
+  let parsedRuri: URL;
+  try {
+    parsedRuri = new URL(ruri);
+  } catch {
+    return { ok: false, error: "RURI is not a valid URL" };
+  }
+  if (parsedRuri.protocol !== "https:") {
+    return { ok: false, error: "RURI must use https://" };
+  }
+  const host = parsedRuri.hostname.toLowerCase();
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    /^0\./.test(host) ||
+    host === "::1" ||
+    host.startsWith("[::1]") ||
+    host.startsWith("[fc") ||
+    host.startsWith("[fd") ||
+    host.startsWith("[fe80:")
+  ) {
+    return { ok: false, error: "RURI must point to a public host" };
+  }
+
   const manifestUrl = `${ruri.replace(/\/+$/, "")}/.well-known/rcan-manifest.json`;
   let manifestBody: string;
   try {

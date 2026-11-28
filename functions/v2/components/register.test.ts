@@ -9,13 +9,15 @@ const fx = JSON.parse(
   readFileSync(resolve(__dirname, "../../_lib/fixtures/component-fixture.json"), "utf8"),
 );
 
-function makeEnv() {
+function makeEnv(parentOverrides: Record<string, unknown> = {}) {
   const store: Record<string, string> = {};
   store["counter:RCN"] = "0";
   // Parent robot must exist; fixture's parent_rrn is RRN-000000000042.
   store[`robot:${fx.http_body.parent_rrn}`] = JSON.stringify({
     rrn: fx.http_body.parent_rrn,
     name: "parent-bot",
+    pq_signing_pub: fx.http_body.pq_signing_pub,
+    ...parentOverrides,
   });
   return {
     RRF_KV: {
@@ -28,10 +30,10 @@ function makeEnv() {
   };
 }
 
-function makePost(body: unknown): Request {
+function makePost(body: unknown, headers: Record<string, string> = {}): Request {
   return new Request("https://x/v2/components/register", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify(body),
   });
 }
@@ -81,5 +83,30 @@ describe("POST /v2/components/register — signing enforcement (RCAN 3.0 §2.2)"
     const json = await res.json();
     expect(json.rcn).toMatch(/^RCN-\d{12}$/);
     expect(json.record_url).toContain("robotregistryfoundation.org/v2/components/");
+  });
+
+  it("rejects unauthorized key not matching parent robot (403)", async () => {
+    const env = makeEnv({ pq_signing_pub: "OTHER-ROBOT-PUBKEY==" });
+    const res = await onRequestPost({ request: makePost(fx.http_body), env } as any);
+    expect(res.status).toBe(403);
+  });
+
+  it("accepts component with different key when parent robot api_key Bearer matches (201)", async () => {
+    const env = makeEnv({ pq_signing_pub: "OTHER-ROBOT-PUBKEY==", api_key: "parent-secret-key" });
+    const res = await onRequestPost({
+      request: makePost(fx.http_body, { Authorization: "Bearer parent-secret-key" }),
+      env,
+    } as any);
+    expect(res.status).toBe(201);
+  });
+
+  it("rejects when parent robot is revoked (403)", async () => {
+    const env = makeEnv();
+    env.__store[`revocation:${fx.http_body.parent_rrn}`] = JSON.stringify({
+      revoked_at: "2026-04-24T00:00:00Z",
+      reason: "test",
+    });
+    const res = await onRequestPost({ request: makePost(fx.http_body), env } as any);
+    expect(res.status).toBe(403);
   });
 });

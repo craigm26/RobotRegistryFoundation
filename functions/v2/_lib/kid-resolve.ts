@@ -18,6 +18,7 @@ export interface AuthorityForVerify {
   pq_signing_pub: string;    // ML-DSA-65 base64
   organization?: string;
   pq_kid?: string;
+  status?: "active" | "revoked" | string;
 }
 
 export async function resolveKidToAuthority(
@@ -55,6 +56,9 @@ export async function resolveKidToAuthority(
   if (!authRaw) return null;
   try {
     const auth = JSON.parse(authRaw) as AuthorityForVerify;
+    if (auth.status && auth.status !== "active") {
+      return null;
+    }
     return auth;
   } catch {
     return null;
