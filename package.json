@@ -27,6 +27,6 @@
     "@tailwindcss/typography": "^0.5.19",
     "@types/node": "^25.6.0",
     "typescript": "^5.9.3",
-    "vitest": "^4.1.5"
+    "vitest": "^5.1.2"
   }
 }
