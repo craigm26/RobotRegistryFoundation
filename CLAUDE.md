@@ -1,70 +1,16 @@
-# CLAUDE.md — RobotRegistryFoundation Development Guide
+# CLAUDE.md — RobotRegistryFoundation
 
-> **Agent context file.** Read this before making any changes.
+The **Robot Registry Foundation (RRF)** website — the governance body for Robot Registration Numbers (RRNs). Astro + Tailwind static site at **robotregistryfoundation.org**, deployed via Cloudflare Pages. Branch `main`.
 
-## What Is This?
+## The registry is dynamic now
 
-The **Robot Registry Foundation (RRF)** website — the governance body for Robot Registration Numbers (RRNs). Deployed at **robotregistryfoundation.org** via Cloudflare Pages. Astro + Tailwind static site.
+**`src/content/robots/` is intentionally empty.** The registry was redesigned to read from the live `/v2/registry` API — see `[rrn].astro:1-7`. Don't add per-robot JSON files back into the content collection, and don't infer the robot schema from leftovers there; the API is the source of truth.
 
-**Repo**: craigm26/RobotRegistryFoundation | **Branch**: main
+Registered robots include **Bob** (`RRN-000000000001`, Raspberry Pi 5 + Hailo-8 + SO-ARM101 6-DOF arm) and **Alex** (`RRN-000000000005`, Raspberry Pi 5 + OAK-D). For versions, read the live API or PyPI — never hardcode them here.
 
-## Repository Layout
+**Numeric RRN format**: `RRN-XXXXXXXXXXXX`, exactly 12 digits, zero-padded.
 
-```
-RobotRegistryFoundation/
-├── src/
-│   ├── pages/
-│   │   ├── index.astro              # Homepage
-│   │   ├── registry/
-│   │   │   ├── index.astro          # Robot registry listing (search + filter)
-│   │   │   └── submit.astro         # Submit a robot form
-│   │   ├── api/index.astro          # API documentation
-│   │   ├── about/index.astro        # About + OpenCastor cross-link
-│   │   ├── federation/index.astro   # Federation protocol docs
-│   │   ├── governance/index.astro   # Governance structure
-│   │   ├── verification/index.astro # Verification tiers
-│   │   └── rcan-integration/        # How RRF integrates with RCAN §21
-│   └── content/
-│       └── robots/                  # One JSON per registered robot
-│           ├── opencastor-bob.json  # Bob: RRN-000000000001
-│           ├── opencastor-alex.json # Alex: RRN-000000000005
-│           └── ...
-└── public/                          # Static assets
-```
-
-## Robot JSON Schema
-
-Each robot in `src/content/robots/` must have:
-
-```json
-{
-  "rrn": "RRN-000000000001",
-  "rrn_uri": "rrn://org/category/model/id",
-  "name": "Human-readable name",
-  "manufacturer": "github-username-or-org",
-  "model": "model-slug",
-  "description": "One or two sentences.",
-  "status": "active | inactive | retired",
-  "production_year": 2026,
-  "specs": {
-    "compute": "...",
-    "sensors": ["..."],
-    "actuators": ["..."]
-  },
-  "verification_status": "community | verified | manufacturer | certified",
-  "ruri": "rcan://host:port/robot-id",
-  "rcan_version": "3.2",
-  "opencastor_version": "see PyPI",
-  "tags": ["..."],
-  "submitted_by": "github-username",
-  "submitted_date": "YYYY-MM-DD",
-  "registered_at": "ISO 8601 UTC"
-}
-```
-
-**Numeric RRN format**: `RRN-XXXXXXXXXXXX` (exactly 12 digits, zero-padded)
-
-## Verification Tiers
+## Verification tiers (domain glossary)
 
 | Badge | Name | Meaning |
 |---|---|---|
@@ -73,41 +19,18 @@ Each robot in `src/content/robots/` must have:
 | 🔵 | Manufacturer-claimed | DNS TXT record proves domain ownership |
 | ✅ | Manufacturer-verified | Signed attestation reviewed by RRF (gold standard) |
 
-Tier transitions: ⬜ → 🟡 → 🔵 → ✅ (no skipping)
+**Tier transitions are strictly ⬜ → 🟡 → 🔵 → ✅ — no skipping.** This is a governance rule, not a UI convention.
 
-## Registry Search/Filter (registry/index.astro)
+## Styling
 
-The registry page has client-side search + filter:
-- Search input debounced 200ms — matches `data-name`, `data-manufacturer`, `data-model`, `data-tags`
-- Verification filter pills: `all | community | verified | manufacturer | certified`
-- Robot cards have `data-verification` attribute for filter matching
-- Empty state shown when no results match
+**Tailwind only — no inline styles.** Same token set as rcan-spec: `bg-bg`, `bg-bg-card`, `text-text`, `text-text-muted`, `text-accent`, `border-border`.
 
-## Styling Rules
+## ⚠️ Verify the deploy path before relying on it
 
-**Tailwind CSS only — no inline styles.**
+This file used to claim `git push origin main` triggers a Cloudflare Pages deploy. That contradicts the standing house rule that every Pages project here is **direct-upload, not git-connected**, deployed by hand with `wrangler`. Confirm which is actually true for this project before trusting a push to publish — then correct this section.
 
-Same token set as rcan-spec: `bg-bg`, `bg-bg-card`, `text-text`, `text-text-muted`, `text-accent`, `border-border`.
-
-## Build & Deploy
-
-```bash
-npm run build    # Must build clean
-git push origin main  # Triggers Cloudflare Pages deploy
-```
-
-## Key Cross-References
+## Cross-references
 
 - RCAN spec §21 (Registry Integration): https://rcan.dev/spec/section-21/
 - OpenCastor (productized open-core RCAN runtime, Layer 4 per spec §3): https://opencastor.com
-- rcan.dev (RRN authority): https://rcan.dev
-
-## When Updating Registered Robots
-
-Always update both:
-1. `src/content/robots/<robot-slug>.json` — the JSON data
-2. If OpenCastor version changes: update `opencastor_version` and `rcan_version` fields
-
-Current registered robots (versions per the live `/v2/registry` API; `src/content/robots/` is intentionally empty since the registry was redesigned to dynamic — see `[rrn].astro:1-7`):
-- **Bob**: RRN-000000000001, Raspberry Pi 5 + Hailo-8 + SO-ARM101 6-DOF arm, OpenCastor (see PyPI for canonical version)
-- **Alex**: RRN-000000000005, Raspberry Pi 5 + OAK-D, OpenCastor (see PyPI for canonical version)
+- rcan.dev — the RRN authority
