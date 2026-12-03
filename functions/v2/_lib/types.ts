@@ -1,3 +1,4 @@
+import type { RrfLogSignature } from "./rrf-log-sign.js";
 /**
  * RCAN Registry entity types — v2.2
  *
@@ -200,7 +201,7 @@ export type ComplianceBundleEntry = {
     alg: ["Ed25519", "ML-DSA-65"];
     sig: { ed25519: string; ml_dsa: string; ed25519_pub: string };
   };
-  rrf_log_signature: { kid: string; alg: "Ed25519"; sig: string };
+  rrf_log_signature: RrfLogSignature;
   // Full payload (artifacts) lives at compliance-bundle:<bundle_id>
   // separately for Bearer-gated full GET access.
 };
@@ -215,6 +216,9 @@ export type RigKidMapping = {
   rig_id: string;             // e.g. "bob"
   rrn: `RRN-${string}`;        // the robot this rig hosts
   signing_pub: string;         // Ed25519 base64
+  /** ML-DSA-65 raw public key, base64. When present, the rig must sign pqc-hybrid-v1. */
+  pq_signing_pub?: string;
+  pq_kid?: string;
   valid_from: string;          // ISO-8601 UTC
   valid_until?: string;        // ISO-8601 UTC; absent = currently active
   registered_at: string;       // ISO-8601 UTC
@@ -225,10 +229,23 @@ export type WitnessKidMapping = {
   witness_id: string;          // e.g. "craigm"
   rig_id: string;              // pairing — the rig this witness co-signs for
   signing_pub: string;         // Ed25519 base64
+  /** ML-DSA-65 raw public key, base64. When present, the witness must sign pqc-hybrid-v1. */
+  pq_signing_pub?: string;
+  pq_kid?: string;
   valid_from: string;
   valid_until?: string;
   registered_at: string;
   registered_by?: `RAN-${string}`;
+};
+
+/** A detached signature slot: Ed25519 (legacy) or pqc-hybrid-v1 combined value. */
+export type DetachedSignatureSlot = {
+  kid: string;
+  alg: "Ed25519" | "pqc-hybrid-v1";
+  sig: string;
+  pq_kid?: string;
+  /** Set by the registry on classical-only signatures it produced. */
+  note?: string;
 };
 
 export type CertIntakeEntry = {
@@ -242,9 +259,9 @@ export type CertIntakeEntry = {
   iterations: number;
   transparency_log_index: number;
   logged_at: string;            // ISO-8601 server-side
-  rig_signature:     { kid: string; alg: "Ed25519"; sig: string };
-  witness_signature: { kid: string; alg: "Ed25519"; sig: string };
-  rrf_log_signature: { kid: string; alg: "Ed25519"; sig: string };
+  rig_signature:     DetachedSignatureSlot;
+  witness_signature: DetachedSignatureSlot;
+  rrf_log_signature: RrfLogSignature;
 };
 
 // ── Software Package (RPN-anchored) ───────────────────────────────────────────

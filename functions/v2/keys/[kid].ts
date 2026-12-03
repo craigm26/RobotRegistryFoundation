@@ -14,9 +14,18 @@
  * over kid:<kid>:* that selects the most-recent registered_at covering NOW,
  * then fetches the authority record explicitly so we can surface parse
  * failures as 502 (registry data integrity error) rather than 404.
+ *
+ * kid "rrf-root" is the registry's own transparency-log key. It is answered
+ * from the root key configuration rather than the kid: index: Ed25519 PEM
+ * always, ML-DSA-65 + pq_kid when RRF_ROOT_MLDSA_SEED is configured (profile
+ * "pqc-hybrid-v1"), otherwise pq fields null and profile "ed25519".
  */
 
 import { ed25519RawToPem } from "../_lib/spki.js";
+import { bytesToB64 } from "../_lib/pqc-hybrid.js";
+import {
+  RRF_ROOT_KID, getRootEd25519Pem, getRootHybridSince, getRootMlDsa, type RrfRootEnv,
+} from "../_lib/rrf-root-key.js";
 
 interface AuthorityForRead {
   ran: `RAN-${string}`;
@@ -47,13 +56,41 @@ function jsonResponse(status: number, body: unknown, headers: Record<string, str
   return new Response(JSON.stringify(body), { status, headers });
 }
 
-export const onRequest: PagesFunction<{ RRF_KV: KVNamespace }, "kid"> = async ({ request, env, params }) => {
+async function rootKeyResponse(env: RrfRootEnv): Promise<Response> {
+  const pem = await getRootEd25519Pem(env);
+  if (!pem) {
+    return jsonResponse(503, { error: "RRF root key not provisioned", kid: RRF_ROOT_KID });
+  }
+  let ml;
+  try {
+    ml = await getRootMlDsa(env);
+  } catch {
+    return jsonResponse(500, { error: "RRF root ML-DSA key misconfigured", kid: RRF_ROOT_KID });
+  }
+  return jsonResponse(200, {
+    kid: RRF_ROOT_KID,
+    alg: "Ed25519",
+    public_key_pem: pem,
+    pq_alg: ml ? "ML-DSA-65" : null,
+    pq_public_key_b64: ml ? bytesToB64(ml.publicKey) : null,
+    pq_kid: ml ? ml.pqKid : null,
+    profile: ml ? "pqc-hybrid-v1" : "ed25519",
+    hybrid_since: ml ? getRootHybridSince(env) : null,
+    ...(ml ? {} : { note: "root log entries are currently signed with Ed25519 only (classical signature only)" }),
+    status: "active",
+  }, { "Content-Type": "application/json", "Cache-Control": "public, max-age=300" });
+}
+
+export const onRequest: PagesFunction<RrfRootEnv, "kid"> = async ({ request, env, params }) => {
   if (request.method !== "GET") {
     return jsonResponse(405, { error: "Method not allowed" });
   }
   const kid = String(params.kid ?? "");
   if (!kid) {
     return jsonResponse(404, { error: "kid not registered", kid });
+  }
+  if (kid === RRF_ROOT_KID) {
+    return rootKeyResponse(env);
   }
 
   // Single-pass scan of kid:<kid>:* — find the most-recent registered_at

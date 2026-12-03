@@ -38,6 +38,26 @@
  * RRF verifier (_lib/jwt-verify.ts) and any stock EdDSA verifier agree.
  *
  * Re-issuance requires re-validation (not cached).
+ *
+ * Why this token stays EdDSA (Ed25519) when the rest of the registry moved to
+ * pqc-hybrid-v1 (decision 2026-12-02, revisit when the condition below holds):
+ *   - JOSE has no finished, registered algorithm for a hybrid ML-DSA + EdDSA
+ *     JWS. The composite-signature work is still an IETF draft, and a private
+ *     "alg" would make this token unverifiable by every stock JWS library.
+ *   - The deployed verifier outside this repo (opencastor-runtime
+ *     castor/auth/m2m_trusted.py) accepts EdDSA only. Changing the alg has the
+ *     same all-verifiers-at-once constraint as the iss note above.
+ *   - The token lives 24 h and is an access credential, not evidence. No
+ *     stored record embeds it or depends on its signature: orchestrator
+ *     records hold the orchestrator's keys, consents are signed by robot
+ *     owners (hybrid), and log entries are signed by the root key (hybrid when
+ *     RRF_ROOT_MLDSA_SEED is set). A future quantum forgery of an expired
+ *     token gains nothing.
+ *   - The proof of possession that gates minting (_lib/orchestrator-auth.ts)
+ *     already accepts pqc-hybrid-v1 and enforces it for orchestrators that
+ *     registered an ML-DSA-65 key.
+ * Move it when a hybrid or ML-DSA JOSE alg is registered and the runtime
+ * verifier supports it.
  */
 
 import { verifyOrchestratorProof } from "../../_lib/orchestrator-auth.js";

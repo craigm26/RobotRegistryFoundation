@@ -27,6 +27,8 @@
  *   6. Assert claims.fleet_rrns includes requiredRrn
  */
 
+import { getRootEd25519Pem } from "./rrf-root-key.js";
+
 export interface JwtOk {
   ok: true;
   claims: Record<string, unknown>;
@@ -64,15 +66,7 @@ export function pemToDer(pem: string): Uint8Array {
 }
 
 /** Resolve the RRF root pubkey PEM from KV (preferred) or env fallback. */
-async function getRootPubkeyPem(env: JwtVerifyEnv): Promise<string | null> {
-  const fromKv = await env.RRF_KV.get("rrf:root:pubkey", "text");
-  if (fromKv) return fromKv;
-  if (env.RRF_ROOT_PUBKEY) {
-    const b64 = env.RRF_ROOT_PUBKEY.trim();
-    return `-----BEGIN PUBLIC KEY-----\n${b64}\n-----END PUBLIC KEY-----\n`;
-  }
-  return null;
-}
+const getRootPubkeyPem = getRootEd25519Pem;
 
 export async function verifyM2mTrustedJwt(
   env: JwtVerifyEnv,

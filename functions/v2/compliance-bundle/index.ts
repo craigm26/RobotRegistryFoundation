@@ -13,6 +13,9 @@ import { handleV10 } from "./handlers/v10.js";
 
 export interface Env {
   RRF_KV: KVNamespace;
+  /** Root signing secrets (see _lib/rrf-root-key.ts). */
+  RRF_ROOT_PRIVKEY?: string;
+  RRF_ROOT_MLDSA_SEED?: string;
   RRF_ROOT_PUBKEY?: string;
 }
 

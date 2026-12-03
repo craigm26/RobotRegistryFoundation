@@ -4,6 +4,16 @@
  *
  * POST — robot submits a CycloneDX SBOM signed with its registered ML-DSA-65
  *        key; RRF verifies the signature, then countersigns it
+ *
+ * Countersignature (x-rcan.rrf_countersig, signing input unchanged):
+ *   RRF_SIGNING_KEY + RRF_ROOT_MLDSA_SEED -> pqc-hybrid-v1 combined value
+ *       pqc-hybrid-v1.<ed25519 b64url>.<ml-dsa-65 b64url>, with
+ *       rrf_countersig_alg "pqc-hybrid-v1" and rrf_countersig_pq_kid
+ *       (root ML-DSA key, /.well-known/rrf-root-mldsa-pubkey.json).
+ *   RRF_SIGNING_KEY only -> Ed25519 b64url as before, rrf_countersig_alg
+ *       "Ed25519" and a note saying it is a classical signature only.
+ *   neither -> development placeholder (SHA-256 hex, not a signature),
+ *       rrf_countersig_alg "none-dev-placeholder".
  * GET  — retrieve the latest countersigned SBOM for a robot
  *
  * KV binding: RRF_KV
@@ -12,10 +22,13 @@
 
 import { verifyComplianceSubmission } from "../../_lib/compliance-auth.js";
 import { API_BASE } from "../../_lib/api-base.js";
+import { encodeHybridDetached, mlDsaSign } from "../../_lib/pqc-hybrid.js";
+import { getRootMlDsa } from "../../_lib/rrf-root-key.js";
 
 export interface Env {
   RRF_KV: KVNamespace;
   RRF_SIGNING_KEY?: string;  // Ed25519 private key (base64), optional for mock
+  RRF_ROOT_MLDSA_SEED?: string;  // ML-DSA-65 seed; adds the PQ half to the countersig
 }
 
 export const onRequest: PagesFunction<Env> = async (context) => {
@@ -92,7 +105,8 @@ async function _handlePost(request: Request, env: Env, rrn: string): Promise<Res
 
   // RRF countersignature — sign canonical SBOM JSON
   const canonicalJson = JSON.stringify({ ...sbom, rrf_countersig: undefined });
-  const countersig = await signWithRRFKey(canonicalJson, env.RRF_SIGNING_KEY);
+  const cs = await signWithRRFKey(canonicalJson, env.RRF_SIGNING_KEY, env.RRF_ROOT_MLDSA_SEED);
+  const countersig = cs.sig;
 
   // Add RRF countersig to the x-rcan extension
   const countersignedSbom = {
@@ -100,6 +114,9 @@ async function _handlePost(request: Request, env: Env, rrn: string): Promise<Res
     "x-rcan": {
       ...rcanExt,
       rrf_countersig:  countersig,
+      rrf_countersig_alg: cs.alg,
+      ...(cs.pq_kid ? { rrf_countersig_pq_kid: cs.pq_kid } : {}),
+      ...(cs.note ? { rrf_countersig_note: cs.note } : {}),
       rrf_countersigned_at: new Date().toISOString(),
     },
     rrf_submitted_at: new Date().toISOString(),
@@ -117,6 +134,9 @@ async function _handlePost(request: Request, env: Env, rrn: string): Promise<Res
       ok:              true,
       rrn,
       rrf_countersig:  countersig,
+      rrf_countersig_alg: cs.alg,
+      ...(cs.pq_kid ? { rrf_countersig_pq_kid: cs.pq_kid } : {}),
+      ...(cs.note ? { rrf_countersig_note: cs.note } : {}),
       sbom_url:        `${API_BASE}/v2/robots/${rrn}/sbom`,
       countersigned_at: new Date().toISOString(),
     }),
@@ -124,27 +144,46 @@ async function _handlePost(request: Request, env: Env, rrn: string): Promise<Res
   );
 }
 
-async function signWithRRFKey(data: string, signingKey?: string): Promise<string> {
-  // If RRF_SIGNING_KEY is set, use Web Crypto Ed25519.
-  // Otherwise return a deterministic mock countersig for development.
+interface Countersig {
+  sig: string;
+  alg: "pqc-hybrid-v1" | "Ed25519" | "none-dev-placeholder";
+  pq_kid?: string;
+  note?: string;
+}
+
+export async function signWithRRFKey(data: string, signingKey?: string, mlDsaSeed?: string): Promise<Countersig> {
+  // If RRF_SIGNING_KEY is unset, return a deterministic placeholder for
+  // development. It is labelled as such and is not a signature.
   if (!signingKey) {
-    // Development mock: SHA-256 of data as countersig placeholder
     const encoder = new TextEncoder();
     const hashBuffer = await crypto.subtle.digest("SHA-256", encoder.encode(data));
     const hashArray = Array.from(new Uint8Array(hashBuffer));
-    return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
+    return {
+      sig: hashArray.map((b) => b.toString(16).padStart(2, "0")).join(""),
+      alg: "none-dev-placeholder",
+      note: "RRF_SIGNING_KEY not configured; SHA-256 placeholder, not a signature",
+    };
   }
 
-  // Production: Ed25519 signing via Web Crypto
-  // Key is stored as base64-encoded PKCS8 DER
-  const keyBytes = Uint8Array.from(atob(signingKey), (c) => c.charCodeAt(0));
+  // Ed25519 via Web Crypto. Key is stored as base64-encoded PKCS8 DER.
+  const keyBytes = Uint8Array.from(atob(signingKey.trim()), (c) => c.charCodeAt(0));
   const key = await crypto.subtle.importKey(
     "pkcs8", keyBytes,
     { name: "Ed25519" },
     false, ["sign"],
   );
-  const encoder = new TextEncoder();
-  const sig = await crypto.subtle.sign("Ed25519", key, encoder.encode(data));
-  return btoa(String.fromCharCode(...new Uint8Array(sig)))
-    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
+  const msg = new TextEncoder().encode(data);
+  const edSig = new Uint8Array(await crypto.subtle.sign("Ed25519", key, msg));
+
+  const ml = await getRootMlDsa({ RRF_ROOT_MLDSA_SEED: mlDsaSeed });
+  if (!ml) {
+    const sig = btoa(String.fromCharCode(...edSig))
+      .replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
+    return { sig, alg: "Ed25519", note: "classical signature only (Ed25519): RRF_ROOT_MLDSA_SEED is not configured" };
+  }
+  return {
+    sig: encodeHybridDetached(edSig, mlDsaSign(ml.secretKey, msg)),
+    alg: "pqc-hybrid-v1",
+    pq_kid: ml.pqKid,
+  };
 }

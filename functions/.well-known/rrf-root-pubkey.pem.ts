@@ -6,6 +6,10 @@
  * Rotated annually; old key retained for 90-day grace period.
  *
  * KV key: rrf:root:pubkey (PEM string, set via wrangler kv:key put)
+ *
+ * This is the Ed25519 half of the root identity. The ML-DSA-65 half
+ * (pqc-hybrid-v1) is at /.well-known/rrf-root-mldsa-pubkey.json; both are
+ * also at /v2/keys/rrf-root.
  */
 
 export interface Env {

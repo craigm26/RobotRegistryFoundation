@@ -4,6 +4,38 @@ All notable changes to the Robot Registry Foundation are documented here.
 
 ---
 
+## Hybrid root log signatures (pqc-hybrid-v1), 2026-12-02
+
+The registry's own transparency-log key now signs with Ed25519 and ML-DSA-65
+(FIPS 204) over the same bytes, matching the `pqc-hybrid-v1` profile it already
+required from registrants. Both halves must verify.
+
+### Added
+
+- `RRF_ROOT_MLDSA_SEED` (Pages secret, 32-byte FIPS 204 seed) and
+  `RRF_ROOT_MLDSA_SINCE` (cutover time). With the seed set, `rrf_log_signature`
+  on compliance-bundle, cert-intake and run-bundle log entries is
+  `{kid: "rrf-root", alg: "pqc-hybrid-v1", sig: "pqc-hybrid-v1.<ed>.<ml>", pq_kid}`.
+  Without it, signing stays Ed25519 and each signature, and each 201 response,
+  says "classical signature only".
+- `GET /.well-known/rrf-root-mldsa-pubkey.json` and `GET /v2/keys/rrf-root`
+  publish the root ML-DSA-65 key, `pq_kid` and `hybrid_since`.
+- Cert-intake rig and witness kids, and orchestrators, can register an
+  ML-DSA-65 key (`pq_signing_pub`, `orchestrator_pq_key`). Their signatures are
+  then accepted only as `pqc-hybrid-v1`; an Ed25519-only signature from them is
+  rejected (no downgrade). Kids without one keep verifying as classical-only.
+- SBOM countersignature (`x-rcan.rrf_countersig`) is `pqc-hybrid-v1` when the
+  root seed is set, with `rrf_countersig_alg` and `rrf_countersig_pq_kid`.
+- `scripts/init-rrf-root-mldsa-seed.ts` mints the seed locally.
+
+### Unchanged
+
+- Log entries written before the cutover keep their Ed25519-only signatures.
+  They cannot be re-signed without changing what was logged when.
+- M2M_TRUSTED JWTs stay EdDSA; see `functions/v2/orchestrators/[id]/token.ts`.
+
+---
+
 ## Physical assurance, honest status, 2026-09-29
 
 Aligns the registry with RCAN Appendix C (Physical Assurance Profile, informative;

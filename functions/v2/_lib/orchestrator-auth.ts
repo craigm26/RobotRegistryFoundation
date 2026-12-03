@@ -10,9 +10,17 @@
  * Wire format (caller side):
  *   X-RRF-Nonce:     base64url, decoding to >= 16 bytes, fresh per request
  *   X-RRF-Timestamp: ISO-8601 UTC, within +/- 300 s of registry time
- *   Authorization:   Signature <b64url(Ed25519 sig)>
+ *   Authorization:   Signature <value>
  *                    over the UTF-8 bytes of `${id}:${nonce}:${timestamp}`
  *                    where `nonce` and `timestamp` are the header values verbatim
+ *
+ * <value> is either
+ *   pqc-hybrid-v1.<ed25519 b64url>.<ml-dsa-65 b64url>   (both halves over the
+ *       same bytes; requires `orchestrator_pq_key` on the record), or
+ *   <b64url(Ed25519 sig)>                                 (legacy; accepted only
+ *       when the record has NO `orchestrator_pq_key`).
+ * An Ed25519-only proof for a record that registered an ML-DSA-65 key is
+ * rejected (no downgrade). See _lib/pqc-hybrid.ts.
  *
  * Every failure answers 401 with a JSON reason, including "orchestrator id not
  * found": an unauthenticated caller must not be able to probe which ids exist.
@@ -23,11 +31,14 @@
  */
 
 import { fromB64Url, pemToDer } from "./jwt-verify.js";
+import { b64AnyToBytes, verifyDetached, type DetachedProfile } from "./pqc-hybrid.js";
 
 export interface OrchestratorRecordShape {
   id: string;
   rrn: string;
   orchestrator_key: string;
+  /** ML-DSA-65 raw public key, base64. When set, proofs must be pqc-hybrid-v1. */
+  orchestrator_pq_key?: string;
   fleet_rrns: string[];
   status: string;
   consents?: Record<string, boolean>;
@@ -37,6 +48,7 @@ export interface OrchestratorRecordShape {
 export interface OrchestratorProofOk {
   ok: true;
   record: OrchestratorRecordShape;
+  profile: DetachedProfile;
 }
 
 export interface OrchestratorProofError {
@@ -112,27 +124,25 @@ export async function verifyOrchestratorProof(
   }
 
   const signingInput = `${id}:${nonce}:${timestamp}`;
-  let valid = false;
+  let edSpki: Uint8Array;
+  let mlPub: Uint8Array | null = null;
   try {
-    const key = await crypto.subtle.importKey(
-      "spki",
-      pemToDer(record.orchestrator_key),
-      { name: "Ed25519" },
-      false,
-      ["verify"],
-    );
-    valid = await crypto.subtle.verify(
-      { name: "Ed25519" },
-      key,
-      fromB64Url(sigB64),
-      new TextEncoder().encode(signingInput),
-    );
+    edSpki = pemToDer(record.orchestrator_key);
+    if (record.orchestrator_pq_key) mlPub = b64AnyToBytes(record.orchestrator_pq_key);
   } catch {
-    valid = false;
+    return deny("Orchestrator proof rejected");
   }
-  if (!valid) {
+  const result = await verifyDetached({
+    value: sigB64,
+    msg: new TextEncoder().encode(signingInput),
+    ed25519: { spki: edSpki },
+    mlDsaPub: mlPub,
+  });
+  if (!result.ok) {
+    // Same uniform message for every failure, downgrade included: a distinct
+    // message would tell an unauthenticated caller the id exists.
     return deny("Orchestrator proof rejected");
   }
 
-  return { ok: true, record };
+  return { ok: true, record, profile: result.profile };
 }

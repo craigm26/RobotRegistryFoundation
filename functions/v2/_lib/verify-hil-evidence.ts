@@ -8,63 +8,38 @@
  *   4. Resolve witness_signature.kid via cert-witness-resolve.
  *   5. Cross-check witness.rig_id === rig.rig_id (scope check).
  *   6. Reconstruct canonical_json(body - {rig_signature, witness_signature}).
- *   7. Web Crypto Ed25519 SPKI direct verify of rig sig.
- *   8. Web Crypto Ed25519 SPKI direct verify of witness sig.
- *   9. Return {ok, rig, witness} or structured error.
+ *   7. Verify the rig sig, then the witness sig, under the pqc-hybrid-v1
+ *      detached-slot policy (_lib/pqc-hybrid.ts verifyDetached):
+ *        - slot alg "pqc-hybrid-v1", sig "pqc-hybrid-v1.<ed>.<ml>": both
+ *          halves must verify; the kid mapping must carry pq_signing_pub.
+ *        - slot alg "Ed25519" (or absent), legacy base64 sig: accepted as
+ *          classical-only when the mapping has no pq_signing_pub, REJECTED
+ *          (downgrade) when it has one.
+ *   8. Return {ok, rig, witness, profiles} or structured error.
  *
- * Web Crypto Ed25519 SPKI direct verify pattern: same as Plan 4 deviation B6
- * (functions/v2/_lib/jwt-verify.ts). Bypasses rcan-ts.verifyBody which assumes
- * pq-injected fields.
+ * Signing input is unchanged: canonical_json(body - {rig_signature,
+ * witness_signature}).
  */
 
 import { canonicalJson } from "rcan-ts";
 import type { RigKidMapping, WitnessKidMapping } from "./types.js";
 import { resolveRigKid } from "./cert-rig-resolve.js";
 import { resolveWitnessKid } from "./cert-witness-resolve.js";
+import { b64AnyToBytes, verifyDetached, type DetachedProfile } from "./pqc-hybrid.js";
 
-export type VerifyHilOk = { ok: true; rig: RigKidMapping; witness: WitnessKidMapping };
+export type VerifyHilOk = {
+  ok: true;
+  rig: RigKidMapping;
+  witness: WitnessKidMapping;
+  /** Per-signature profile: "pqc-hybrid-v1", or "ed25519" (classical signature only). */
+  profiles: { rig: DetachedProfile; witness: DetachedProfile };
+};
 export type VerifyHilErr = { ok: false; status: number; error: string };
 export type VerifyHilResult = VerifyHilOk | VerifyHilErr;
 
-const RAW_ED25519_PUB_LEN = 32;
-const SPKI_ED25519_PREFIX = new Uint8Array([
-  0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
-]);
-
-function b64decode(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
-function rawPubToSpki(rawPub: Uint8Array): Uint8Array {
-  if (rawPub.length !== RAW_ED25519_PUB_LEN) {
-    throw new Error(`Ed25519 raw pubkey must be ${RAW_ED25519_PUB_LEN} bytes; got ${rawPub.length}`);
-  }
-  const spki = new Uint8Array(SPKI_ED25519_PREFIX.length + RAW_ED25519_PUB_LEN);
-  spki.set(SPKI_ED25519_PREFIX, 0);
-  spki.set(rawPub, SPKI_ED25519_PREFIX.length);
-  return spki;
-}
-
-async function verifyEd25519(pubB64: string, msg: Uint8Array, sigB64: string): Promise<boolean> {
-  const rawPub = b64decode(pubB64);
-  const spki = rawPubToSpki(rawPub);
-  const key = await crypto.subtle.importKey(
-    "spki",
-    spki,
-    { name: "Ed25519" },
-    false,
-    ["verify"],
-  );
-  const sig = b64decode(sigB64);
-  return crypto.subtle.verify(
-    { name: "Ed25519" },
-    key,
-    sig,
-    msg,
-  );
+function pqPubOf(m: { pq_signing_pub?: string }): Uint8Array | null {
+  if (!m.pq_signing_pub) return null;
+  return b64AnyToBytes(m.pq_signing_pub);
 }
 
 export async function verifyHilEvidence(
@@ -112,24 +87,40 @@ export async function verifyHilEvidence(
   delete core["witness_signature"];
   const msg = canonicalJson(core);
 
-  let rigOk = false;
-  try {
-    rigOk = await verifyEd25519(rig.signing_pub, msg, rigSigB64);
-  } catch {
-    return { ok: false, status: 400, error: `malformed rig signature for kid ${rigKid}` };
-  }
-  if (!rigOk) {
-    return { ok: false, status: 401, error: `rig signature did not verify against registered pub for kid ${rigKid}` };
-  }
-  let witnessOk = false;
-  try {
-    witnessOk = await verifyEd25519(witness.signing_pub, msg, witnessSigB64);
-  } catch {
-    return { ok: false, status: 400, error: `malformed witness signature for kid ${witnessKid}` };
-  }
-  if (!witnessOk) {
-    return { ok: false, status: 401, error: `witness signature did not verify against registered pub for kid ${witnessKid}` };
-  }
+  const check = async (
+    who: "rig" | "witness",
+    kid: string,
+    slot: unknown,
+    value: string,
+    mapping: { signing_pub: string; pq_signing_pub?: string },
+  ): Promise<VerifyHilErr | DetachedProfile> => {
+    const alg = (slot as { alg?: unknown }).alg;
+    let ed: Uint8Array;
+    let ml: Uint8Array | null;
+    try {
+      ed = b64AnyToBytes(mapping.signing_pub);
+      ml = pqPubOf(mapping);
+    } catch {
+      return { ok: false, status: 500, error: `registered key for ${who} kid ${kid} is malformed` };
+    }
+    const r = await verifyDetached({
+      alg: typeof alg === "string" ? alg : undefined,
+      value,
+      msg,
+      ed25519: { raw: ed },
+      mlDsaPub: ml,
+    });
+    if (r.ok) return r.profile;
+    if (r.reason === "malformed" || r.reason === "alg_mismatch") {
+      return { ok: false, status: 400, error: `malformed ${who} signature for kid ${kid}: ${r.error}` };
+    }
+    return { ok: false, status: 401, error: `${who} signature did not verify against registered pub for kid ${kid}: ${r.error}` };
+  };
 
-  return { ok: true, rig, witness };
+  const rigP = await check("rig", rigKid, rigSig, rigSigB64, rig);
+  if (typeof rigP !== "string") return rigP;
+  const witnessP = await check("witness", witnessKid, witnessSig, witnessSigB64, witness);
+  if (typeof witnessP !== "string") return witnessP;
+
+  return { ok: true, rig, witness, profiles: { rig: rigP, witness: witnessP } };
 }
