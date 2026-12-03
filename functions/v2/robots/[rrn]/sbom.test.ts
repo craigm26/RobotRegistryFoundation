@@ -1,6 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
 import { onRequest } from "./sbom.js";
 import { signComplianceBody, makeTestKeypair, makeRobotRecord } from "../../_lib/test-helpers.js";
+import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
+import { signWithRRFKey } from "./sbom.js";
+import { parseHybridDetached, pqKidOf } from "../../_lib/pqc-hybrid.js";
 
 const RRN = "RRN-000000000001";
 
@@ -155,5 +158,42 @@ describe("GET /v2/robots/[rrn]/sbom", () => {
     const env = makeEnv();
     const res = await onRequest({ request: req("GET"), env, params: { rrn: RRN } } as any);
     expect(res.status).toBe(404);
+  });
+});
+
+// ---------------------------------------------------------------- pqc-hybrid-v1 countersig
+
+
+describe("SBOM RRF countersignature profile", () => {
+  async function edKey() {
+    const kp = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]) as CryptoKeyPair;
+    const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", kp.privateKey));
+    return { kp, pkcs8B64: btoa(String.fromCharCode(...pkcs8)) };
+  }
+
+  it("is pqc-hybrid-v1 when RRF_ROOT_MLDSA_SEED is set; both halves verify over the same bytes", async () => {
+    const { kp, pkcs8B64 } = await edKey();
+    const seed = crypto.getRandomValues(new Uint8Array(32));
+    const mlPub = ml_dsa65.keygen(seed).publicKey;
+    const data = JSON.stringify({ bomFormat: "CycloneDX" });
+    const cs = await signWithRRFKey(data, pkcs8B64, btoa(String.fromCharCode(...seed)));
+    expect(cs.alg).toBe("pqc-hybrid-v1");
+    expect(cs.pq_kid).toBe(await pqKidOf(mlPub));
+    const parts = parseHybridDetached(cs.sig)!;
+    const msg = new TextEncoder().encode(data);
+    expect(await crypto.subtle.verify("Ed25519", kp.publicKey, parts.ed25519, msg)).toBe(true);
+    expect(ml_dsa65.verify(parts.mlDsa, msg, mlPub)).toBe(true);
+  });
+
+  it("is Ed25519 with a classical-only note when the seed is absent", async () => {
+    const { pkcs8B64 } = await edKey();
+    const cs = await signWithRRFKey("{}", pkcs8B64);
+    expect(cs.alg).toBe("Ed25519");
+    expect(cs.note).toMatch(/classical signature only/);
+  });
+
+  it("labels the development placeholder as not a signature", async () => {
+    const cs = await signWithRRFKey("{}");
+    expect(cs.alg).toBe("none-dev-placeholder");
   });
 });

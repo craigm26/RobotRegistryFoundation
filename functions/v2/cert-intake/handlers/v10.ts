@@ -19,9 +19,14 @@
 import { canonicalJson } from "rcan-ts";
 import type { CertIntakeEntry } from "../../_lib/types.js";
 import { verifyHilEvidence } from "../../_lib/verify-hil-evidence.js";
-import { signLogEntry } from "../../_lib/rrf-log-sign.js";
+import { signLogEntry, logSignatureMeta } from "../../_lib/rrf-log-sign.js";
 
-export interface Env { RRF_KV: KVNamespace }
+export interface Env {
+  RRF_KV: KVNamespace;
+  /** Root signing secrets (see _lib/rrf-root-key.ts). */
+  RRF_ROOT_PRIVKEY?: string;
+  RRF_ROOT_MLDSA_SEED?: string;
+}
 
 function json(obj: unknown, status = 200): Response {
   return new Response(JSON.stringify(obj), {
@@ -112,5 +117,7 @@ export async function handleV10(payload: Record<string, unknown>, env: Env): Pro
     transparency_log_index: next,
     logged_at: loggedAt,
     proof_url: `/v2/cert-intake/${certId}/proof`,
+    signature_profiles: verifyResult.profiles,
+    ...logSignatureMeta(rrfLogSig),
   }, 201);
 }

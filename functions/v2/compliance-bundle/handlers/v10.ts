@@ -15,10 +15,13 @@
 import type { ComplianceBundleEntry } from "../../_lib/types.js";
 import { verifyBundleHybrid } from "../../_lib/verify-bundle-hybrid.js";
 import { assertAggregatorScopedFor } from "../../_lib/aggregator-scope.js";
-import { signLogEntry } from "../../_lib/rrf-log-sign.js";
+import { signLogEntry, logSignatureMeta } from "../../_lib/rrf-log-sign.js";
 
 export interface Env {
   RRF_KV: KVNamespace;
+  /** Root signing secrets (see _lib/rrf-root-key.ts). */
+  RRF_ROOT_PRIVKEY?: string;
+  RRF_ROOT_MLDSA_SEED?: string;
 }
 
 function json(obj: unknown, status = 200): Response {
@@ -113,5 +116,5 @@ export async function handleV10(
     { expirationTtl: 365 * 24 * 3600 * 10 },
   );
 
-  return json({ bundle_id: bundleId, rrn, transparency_log_index: next }, 201);
+  return json({ bundle_id: bundleId, rrn, transparency_log_index: next, ...logSignatureMeta(rrfLogSig) }, 201);
 }
