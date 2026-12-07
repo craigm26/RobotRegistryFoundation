@@ -9,8 +9,14 @@
  * token and no issuer for one — the earlier "JWT with rcan_role=5" claim
  * described a credential this registry cannot mint. Do not reintroduce it.
  *
- * Body: { rrn, orchestrator_key (Ed25519 SPKI PEM), fleet_rrns[], justification,
- *         deployed_by?, host? }
+ * Body: { rrn, orchestrator_key (Ed25519 SPKI PEM), orchestrator_pq_key?,
+ *         fleet_rrns[], justification, deployed_by?, host? }
+ * `orchestrator_pq_key` is the ML-DSA-65 raw public key (1952 bytes, base64).
+ * Supplying it makes the orchestrator a pqc-hybrid-v1 signer: every later
+ * proof of possession must carry both an Ed25519 and an ML-DSA-65 signature,
+ * and an Ed25519-only proof is rejected. Omitting it keeps the legacy
+ * Ed25519-only proof (classical signature only). New registrations should
+ * supply it.
  * `deployed_by` and `host` are DECLARED by the registrant and are recorded as
  * such (see `declared_fields`); the registry verifies neither.
  *
@@ -26,6 +32,7 @@
 
 import { nanoid } from "nanoid";
 import { timingSafeEqual } from "../_lib/compliance-auth.js";
+import { ML_DSA_65_PUB_LEN, b64AnyToBytes, pqKidOf } from "../_lib/pqc-hybrid.js";
 
 export interface Env {
   RRF_KV: KVNamespace;
@@ -36,6 +43,9 @@ interface OrchestratorRecord {
   id: string;
   rrn: string;
   orchestrator_key: string;
+  /** ML-DSA-65 raw public key, base64 (pqc-hybrid-v1 signer). */
+  orchestrator_pq_key?: string;
+  orchestrator_pq_kid?: string;
   fleet_rrns: string[];
   justification: string;
   status: "pending_consent" | "active" | "revoked";
@@ -70,9 +80,10 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     return json({ error: "Invalid JSON body" }, 400);
   }
 
-  const { rrn, orchestrator_key, fleet_rrns, justification, deployed_by, host } = body as {
+  const { rrn, orchestrator_key, orchestrator_pq_key, fleet_rrns, justification, deployed_by, host } = body as {
     rrn?: string;
     orchestrator_key?: string;
+    orchestrator_pq_key?: unknown;
     fleet_rrns?: string[];
     justification?: string;
     deployed_by?: string;
@@ -102,6 +113,21 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     }
   }
 
+  let pqKid: string | undefined;
+  if (orchestrator_pq_key !== undefined) {
+    let pqRaw: Uint8Array;
+    try {
+      if (typeof orchestrator_pq_key !== "string") throw new Error("not a string");
+      pqRaw = b64AnyToBytes(orchestrator_pq_key);
+    } catch {
+      return json({ error: "orchestrator_pq_key must be base64" }, 400);
+    }
+    if (pqRaw.length !== ML_DSA_65_PUB_LEN) {
+      return json({ error: `orchestrator_pq_key must be a ${ML_DSA_65_PUB_LEN}-byte ML-DSA-65 public key` }, 400);
+    }
+    pqKid = await pqKidOf(pqRaw);
+  }
+
   const id = `orch-${nanoid(16)}`;
   // Declared-only provenance: recorded verbatim, labelled, never verified.
   const declared_fields: string[] = [];
@@ -112,6 +138,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     id,
     rrn,
     orchestrator_key,
+    ...(pqKid ? { orchestrator_pq_key: orchestrator_pq_key as string, orchestrator_pq_kid: pqKid } : {}),
     fleet_rrns,
     justification,
     status: "pending_consent",
@@ -144,6 +171,8 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     status:              "pending_consent",
     consent_required_from: fleet_rrns,
     registered_at:       record.registered_at,
+    signature_profile:   pqKid ? "pqc-hybrid-v1" : "ed25519",
+    ...(pqKid ? { orchestrator_pq_kid: pqKid } : {}),
     message: `Consent requests sent to ${fleet_rrns.length} robot owner(s). Token will be issued when all owners consent.`,
   }, 201);
 };

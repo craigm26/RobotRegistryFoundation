@@ -23,10 +23,13 @@
 
 import { computeRunId } from "../../_lib/canonical-run-id.js";
 import { verifyRunBundleHybrid } from "../../_lib/verify-run-bundle-hybrid.js";
-import { signLogEntry } from "../../_lib/rrf-log-sign.js";
+import { signLogEntry, logSignatureMeta } from "../../_lib/rrf-log-sign.js";
 
 export interface Env {
   RRF_KV: KVNamespace;
+  /** Root signing secrets (see _lib/rrf-root-key.ts). */
+  RRF_ROOT_PRIVKEY?: string;
+  RRF_ROOT_MLDSA_SEED?: string;
 }
 
 const REQUIRED_FIELDS = [
@@ -143,7 +146,7 @@ export async function handleV10(
   }
 
   // 14. Return 201.
-  return json({ run_id: runId, transparency_log_index: next, logged_at: loggedAt }, 201);
+  return json({ run_id: runId, transparency_log_index: next, logged_at: loggedAt, ...logSignatureMeta(rrfLogSig) }, 201);
 }
 
 async function appendBackRef(env: Env, key: string, runId: string): Promise<void> {

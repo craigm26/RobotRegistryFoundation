@@ -58,9 +58,13 @@ As returned by `GET /v2/robots/{rrn}` (the `api_key` is never returned). Source 
 | `GET` / `PATCH` / `DELETE` | `/v2/robots/{rrn}` | Resolve, update whitelisted fields (bearer), or unregister (bearer) |
 | `POST` | `/v2/robots/{rrn}/verify-tier` | Signed request to move to `manufacturer_claimed` / `manufacturer_verified` |
 | `POST` | `/v2/robots/{rrn}/revoke-key`, `/rotate-key` | Key revocation and rotation |
-| `GET` | `/v2/keys/{kid}` | Resolve a signing key id |
+| `GET` | `/v2/keys/{kid}` | Resolve a signing key id (`rrf-root` returns both halves of the registry's own key) |
 | `GET` | `/v2/revocations` | Orchestrator revocation list |
-| `GET` | `/.well-known/rrf-root-pubkey.pem` | Registry log-signing public key |
+| `GET` | `/.well-known/rrf-root-pubkey.pem` | Registry log-signing public key, Ed25519 half |
+| `GET` | `/.well-known/rrf-root-mldsa-pubkey.json` | Registry log-signing public key, ML-DSA-65 half, with `pq_kid` and `hybrid_since` |
+| `GET` | `/v2/crypto-profiles` | Signature profiles the registry accepts, and what it signs with |
+
+Transparency-log entries are signed with profile `pqc-hybrid-v1`: Ed25519 and ML-DSA-65 (FIPS 204) over the same canonical bytes, both of which must verify. The signature slot is `rrf_log_signature: {kid: "rrf-root", alg: "pqc-hybrid-v1", sig: "pqc-hybrid-v1.<ed25519 base64url>.<ml-dsa-65 base64url>", pq_kid}`. Entries logged before `hybrid_since` keep their Ed25519-only signatures and verify as classical signature only; an Ed25519-only root signature on a later entry is rejected. If the ML-DSA seed is not configured, the registry signs Ed25519 only and says so in a `note` on each signature.
 
 Full API reference: [docs.robotregistryfoundation.org/api/](https://docs.robotregistryfoundation.org/api/)
 
