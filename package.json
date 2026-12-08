@@ -16,7 +16,7 @@
     "@astrojs/sitemap": "3.7.7",
     "@astrojs/tailwind": "^6.0.2",
     "@noble/post-quantum": "^0.5.4",
-    "astro": "^5.18.1",
+    "astro": "^7.4.14",
     "nanoid": "^6.0.2",
     "picomatch": "^4.0.7",
     "rcan-ts": "^3.3.0",
